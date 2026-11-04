@@ -343,7 +343,7 @@ test("insufficient-data risk conclusion does not describe an unassessed risk cat
   assert.ok(result.reviewerActions.some((action) => /Confirm relevant TMDB identities/.test(action)));
 
   const app = readFileSync(new URL("../../frontend/src/App.jsx", import.meta.url), "utf8");
-  assert.match(app, /riskAssessed\s*&&\s*\(\s*<span className=\{`risk-category-badge/);
+  assert.match(app, /riskAnalysis\s*&&\s*riskAssessed\s*&&\s*riskAnalysis\.riskCategory\s*&&\s*\(\s*<span className=\{`risk-category-badge/);
   assert.match(app, /Insufficient Data — Risk Not Assessed/);
   assert.match(app, /<strong>Not available<\/strong>/);
 });

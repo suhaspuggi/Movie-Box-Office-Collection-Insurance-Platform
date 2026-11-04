@@ -349,21 +349,30 @@ rating model is not reused for Box Office.
 
 The reviewer Risk Assessment page also has a separate risk-based premium
 illustration. `boxOfficeConfig.riskBasedPremium` in
-`frontend/src/coverageData.js` holds its versioned INR base rate, maximum limit,
-precision and risk-category multipliers. The
+`frontend/src/coverageData.js` holds the versioned INR revenue-threshold rate
+(49%), insured-limit rate (20%), base-premium rate (5%), and category-based
+risk-loading rates (0% low, 2% moderate, 4% high). These are configurable
+academic business assumptions, not actuarially validated prices. The
 `POST /api/underwriting/box-office/applications/:id/risk-premium` endpoint
-requires the existing timestamped risk assessment for that same application;
-it never reruns or changes risk analysis. `INSUFFICIENT_DATA` or a null score
-returns an explanatory no-premium result and is not saved. A valid assessed
-score/category pair applies the configured category multiplier. Successful
-calculations are appended to `riskBasedPremiumCalculations` with the risk
-snapshot, configuration snapshot, formula breakdown, reviewer and timestamp;
-they do not alter policy or payment status. Rates and outputs are illustrative
-academic assumptions, not actuarially validated prices or offers.
+accepts an empty JSON object only; budget, limits, rates, risk scores and
+categories are read or calculated from server-side application and assessment
+records.
+`INSUFFICIENT_DATA`, missing or inconsistent saved results return a clear
+conflict and do not produce or save a premium. A valid score/category pair
+selects the configured risk-loading rate. The server calculates the threshold,
+insured limit, base premium, risk-loading premium and total premium from the
+saved production budget. Successful calculations are
+appended to `riskBasedPremiumCalculations` with the saved risk snapshot,
+configuration snapshot, formula breakdown, reviewer and timestamp. Identical
+requests for the same assessment, budget and configuration reuse the existing
+calculation; changed assessments or configuration versions preserve a new
+history entry.
+Commercial risk assessments are saved to each application’s `riskAssessments`
+history by the risk-analysis route before their result is returned.
 The former standalone `indicative-premium` endpoint returns `410 Gone`.
-Combined calculation drafts require a previously saved risk-based premium
-calculation and reuse that saved assessment; reviewers cannot supply a
-free-form base rate or risk multiplier.
+Combined calculation drafts require a previously saved assessment and reuse
+that saved assessment; reviewers cannot supply a free-form base rate, risk
+multiplier, score or category.
 
 The Box Office product page reads its revenue categories, document checklist,
 proposed benefits, plain-language terms, responsibilities, example values and
@@ -435,14 +444,24 @@ never counted as eligible revenue.
 
 The reviewer calculation-draft workflow selects a retained calculation
 configuration snapshot and recalculates on the server. It records the
-application and owner, configuration snapshot/version, currency, insured
-limit, base rate, risk factor, benchmark and candidate loss inputs, the
-reviewed-revenue result, calculation outputs, reviewer identity, reason and
-timestamp. The premium formula is `insured limit × base rate × risk factor`.
+application and owner, configuration snapshot/version, currency, production
+budget, calculated threshold and insured limit, base premium, risk loading,
+benchmark and candidate loss inputs, the reviewed-revenue result, calculation
+outputs, reviewer identity, reason and timestamp. The premium formula is
+`budget × base rate + budget × risk-loading rate`; no deductible is included.
 Drafts and reviewer status/decision history are append-only in the normal
 workflow; changing later configuration values does not rewrite a saved
 calculation. The customer application detail shows revenue acceptance and
 verification separately and labels all calculations as drafts.
+
+An application can be approved only after a reviewer has saved a valid risk
+assessment and a premium calculation for the current application budget and
+configuration. Approval records reviewer identity, decision, reason and
+timestamp, then issues an inactive prototype policy record. The policy stores
+a financial/configuration snapshot, release date, accepted revenue streams,
+terms/exclusions and billing/claim rule status; later configuration changes
+do not change that snapshot. Approval does not activate coverage, process
+payment, or add installments or claim functionality.
 
 Shortfall arithmetic requires an explicitly approved benchmark and verified
 eligible revenue, and is labelled arithmetic only—not claim eligibility. The

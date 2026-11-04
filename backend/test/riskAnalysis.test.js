@@ -82,6 +82,15 @@ async function callRoute(body, options = {}) {
         },
         release: { theatricalDate: "2027-06-15" },
       })),
+    saveAssessment: options.saveAssessment ?? ((application, assessment) => ({
+      id: "RISK-TEST-SAVED",
+      applicationId: application.id,
+      assessmentStatus: assessment.assessmentStatus,
+      riskScore: assessment.riskScore,
+      riskCategory: assessment.riskCategory,
+      assessmentTimestamp: assessment.assessmentTimestamp,
+      reviewerId: "reviewer-test",
+    })),
   });
   return { handled, response };
 }
@@ -429,6 +438,7 @@ test("commercial risk uses role-specific released history and keeps the applicat
       return movieDetails[id];
     },
   };
+  let persistedAssessment;
   const result = await callRoute(
     {
       commercialRisk: {
@@ -447,6 +457,18 @@ test("commercial risk uses role-specific released history and keeps the applicat
         analyzedInput = input;
         return analyzeCommercialFilmRisk(input);
       },
+      saveAssessment(application, assessment) {
+        persistedAssessment = {
+          id: "RISK-BO-2026-TEST",
+          applicationId: application.id,
+          assessmentStatus: assessment.assessmentStatus,
+          riskScore: assessment.riskScore,
+          riskCategory: assessment.riskCategory,
+          assessmentTimestamp: assessment.assessmentTimestamp,
+          reviewerId: "reviewer-test",
+        };
+        return persistedAssessment;
+      },
     },
   );
   assert.equal(result.response.status, 200);
@@ -454,6 +476,9 @@ test("commercial risk uses role-specific released history and keeps the applicat
   assert.equal(result.response.body.assessmentStatus, "INSUFFICIENT_DATA");
   assert.equal(result.response.body.riskScore, null);
   assert.equal(result.response.body.riskCategory, null);
+  assert.equal(result.response.body.savedAssessment.id, "RISK-BO-2026-TEST");
+  assert.equal(result.response.body.savedAssessment.assessmentStatus, "INSUFFICIENT_DATA");
+  assert.equal(persistedAssessment.applicationId, "BO-2026-TEST");
   assert.equal(result.response.body.directorExperienceStatus, "EXPERIENCED");
   assert.match(result.response.body.assessmentTimestamp, /^\d{4}-\d{2}-\d{2}T/);
   assert.equal(result.response.body.insuredFilm.title, "North Star");

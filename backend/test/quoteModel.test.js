@@ -158,7 +158,9 @@ test("publishes consistent Production limits and separate unconfigured Box Offic
   );
   assert.equal(config.plans[0].equipmentLimitRupees, 1000000);
   assert.equal(config.plans[0].extraExpenseLimitRupees, 200000);
-  assert.equal(boxOfficeConfig.thresholdPercentage, null);
+  assert.equal(boxOfficeConfig.thresholdPercentage, 0.49);
+  assert.equal(boxOfficeConfig.budgetShareCapPercentage, 0.2);
+  assert.equal(boxOfficeConfig.basePremiumRate, 0.05);
   assert.equal(boxOfficeConfig.productPayoutCapRupees, null);
   assert.equal(boxOfficeConfig.payoutFormula, null);
   assert.equal(boxOfficeConfig.coverageTrigger, null);

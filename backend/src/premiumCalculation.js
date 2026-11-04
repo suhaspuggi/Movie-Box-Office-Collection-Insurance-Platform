@@ -4,28 +4,33 @@ import { classifyCommercialRiskCategory } from "./riskAnalysis.js";
 const insufficientDataMessage =
   "Usable risk evidence is required before an illustrative premium can be calculated.";
 
+function premiumUnavailable(message) {
+  return Object.assign(new Error(message), { status: 409 });
+}
+
 function assertPremiumConfiguration(configuration) {
-  const multipliers = configuration?.riskMultipliers;
+  const rates = configuration?.riskLoadingRates;
   if (
     !configuration ||
     typeof configuration.version !== "string" ||
     !configuration.version.trim() ||
     configuration.status !== "illustrative_only" ||
     configuration.currency !== "INR" ||
+    !Number.isFinite(configuration.revenueThresholdRate) ||
+    configuration.revenueThresholdRate <= 0 ||
+    configuration.revenueThresholdRate >= 1 ||
+    !Number.isFinite(configuration.insuredLimitRate) ||
+    configuration.insuredLimitRate <= 0 ||
+    configuration.insuredLimitRate >= 1 ||
     !Number.isFinite(configuration.baseRate) ||
     configuration.baseRate <= 0 ||
     configuration.baseRate > 1 ||
-    !Number.isSafeInteger(configuration.maximumInsuredLimitRupees) ||
-    configuration.maximumInsuredLimitRupees <= 0 ||
-    !Number.isSafeInteger(configuration.decimalPlaces) ||
-    configuration.decimalPlaces < 0 ||
-    configuration.decimalPlaces > 2 ||
-    !multipliers ||
+    !rates ||
     !["low", "moderate", "high"].every(
       (category) =>
-        Number.isFinite(multipliers[category]) &&
-        multipliers[category] > 0 &&
-        multipliers[category] <= 10,
+        Number.isFinite(rates[category]) &&
+        rates[category] >= 0 &&
+        rates[category] <= 1,
     ) ||
     !Array.isArray(configuration.assumptions)
   ) {
@@ -33,92 +38,152 @@ function assertPremiumConfiguration(configuration) {
   }
 }
 
-export function calculateRiskBasedPremium({
-  insuredLimitRupees,
-  riskAssessment,
-  configuration = boxOfficeConfig.riskBasedPremium,
-}) {
-  assertPremiumConfiguration(configuration);
+function validateRiskAssessment(riskAssessment) {
   if (
-    !Number.isSafeInteger(insuredLimitRupees) ||
-    insuredLimitRupees <= 0 ||
-    insuredLimitRupees > configuration.maximumInsuredLimitRupees
+    !riskAssessment ||
+    typeof riskAssessment !== "object" ||
+    Array.isArray(riskAssessment)
   ) {
-    throw new TypeError(
-      `Insured limit must be a positive whole-rupee amount no greater than ${configuration.maximumInsuredLimitRupees}.`,
+    throw premiumUnavailable(
+      "A saved risk assessment is required before a premium can be calculated.",
     );
   }
-  if (!riskAssessment || typeof riskAssessment !== "object" || Array.isArray(riskAssessment)) {
-    throw new TypeError("A risk assessment result is required.");
-  }
-  if (
-    riskAssessment.assessmentStatus === "INSUFFICIENT_DATA" ||
-    riskAssessment.riskScore === null
-  ) {
-    return {
-      status: "insufficient_data",
-      assessmentStatus: "INSUFFICIENT_DATA",
-      calculatedPremiumRupees: null,
-      currency: configuration.currency,
-      message: insufficientDataMessage,
-      configurationVersion: configuration.version,
-      assumptions: [...configuration.assumptions],
-    };
+  if (riskAssessment.assessmentStatus === "INSUFFICIENT_DATA") {
+    throw premiumUnavailable(insufficientDataMessage);
   }
   if (riskAssessment.assessmentStatus !== "ASSESSED") {
-    throw new TypeError("Risk assessment status must be ASSESSED before premium calculation.");
+    throw premiumUnavailable(
+      "The saved risk assessment is invalid or incomplete. Run a valid risk assessment before calculating a premium.",
+    );
+  }
+  if (
+    typeof riskAssessment.applicationId !== "string" ||
+    !riskAssessment.applicationId.trim() ||
+    typeof riskAssessment.id !== "string" ||
+    !riskAssessment.id.trim() ||
+    typeof riskAssessment.reviewerId !== "string" ||
+    !riskAssessment.reviewerId.trim() ||
+    typeof riskAssessment.assessmentTimestamp !== "string" ||
+    !Number.isFinite(Date.parse(riskAssessment.assessmentTimestamp)) ||
+    new Date(riskAssessment.assessmentTimestamp).toISOString() !==
+      riskAssessment.assessmentTimestamp
+  ) {
+    throw premiumUnavailable(
+      "The saved risk assessment is invalid or incomplete. Run a valid risk assessment before calculating a premium.",
+    );
+  }
+  if (riskAssessment.riskScore === null) {
+    throw premiumUnavailable(insufficientDataMessage);
   }
   if (
     !Number.isFinite(riskAssessment.riskScore) ||
     riskAssessment.riskScore < 0 ||
     riskAssessment.riskScore > 100
   ) {
-    throw new TypeError("Assessed risk score must be a number from 0 to 100.");
+    throw premiumUnavailable(
+      "The saved risk assessment is invalid or incomplete. Run a valid risk assessment before calculating a premium.",
+    );
   }
   const expectedCategory = classifyCommercialRiskCategory(riskAssessment.riskScore);
   if (riskAssessment.riskCategory !== expectedCategory) {
-    throw new TypeError("Risk category must match the supplied assessed risk score.");
+    throw premiumUnavailable(
+      "The saved risk assessment is invalid or inconsistent. Run a valid risk assessment before calculating a premium.",
+    );
+  }
+}
+
+export function calculateRiskBasedPremium({
+  approvedProductionBudgetRupees,
+  riskAssessment,
+  configuration = boxOfficeConfig.riskBasedPremium,
+}) {
+  assertPremiumConfiguration(configuration);
+  if (
+    !Number.isSafeInteger(approvedProductionBudgetRupees) ||
+    approvedProductionBudgetRupees <= 0
+  ) {
+    throw Object.assign(
+      new TypeError("Approved production budget must be a positive whole-rupee amount."),
+      { status: 422 },
+    );
+  }
+  validateRiskAssessment(riskAssessment);
+
+  const revenueThresholdRupees = Math.round(
+    approvedProductionBudgetRupees * configuration.revenueThresholdRate,
+  );
+  const insuredLimitRupees = Math.round(
+    approvedProductionBudgetRupees * configuration.insuredLimitRate,
+  );
+  const riskLoadingRate = configuration.riskLoadingRates[riskAssessment.riskCategory];
+  const basePremiumRupees = Math.round(
+    approvedProductionBudgetRupees * configuration.baseRate,
+  );
+  const riskLoadingPremiumRupees = Math.round(
+    approvedProductionBudgetRupees * riskLoadingRate,
+  );
+  const totalPremiumRupees = basePremiumRupees + riskLoadingPremiumRupees;
+  const amounts = [
+    revenueThresholdRupees,
+    insuredLimitRupees,
+    basePremiumRupees,
+    riskLoadingPremiumRupees,
+    totalPremiumRupees,
+  ];
+  if (!amounts.every(Number.isSafeInteger)) {
+    throw new TypeError("Calculated financial amount is outside the supported whole-rupee range.");
   }
 
-  const riskMultiplier = configuration.riskMultipliers[riskAssessment.riskCategory];
-  const unroundedPremium =
-    insuredLimitRupees * configuration.baseRate * riskMultiplier;
-  const calculatedPremiumRupees = Number(
-    unroundedPremium.toFixed(configuration.decimalPlaces),
-  );
-  if (!Number.isFinite(calculatedPremiumRupees)) {
-    throw new TypeError("Calculated premium is outside the supported amount range.");
-  }
+  const riskAssessmentSnapshot = {
+    id: riskAssessment.id,
+    applicationId: riskAssessment.applicationId,
+    assessmentStatus: riskAssessment.assessmentStatus,
+    riskScore: riskAssessment.riskScore,
+    riskCategory: riskAssessment.riskCategory,
+    assessmentTimestamp: riskAssessment.assessmentTimestamp,
+    reviewerId: riskAssessment.reviewerId,
+  };
+  const calculationBreakdown = {
+    formula:
+      "Total Premium = (Approved Production Budget × Base Premium Rate) + (Approved Production Budget × Risk Loading Rate)",
+    revenueThresholdFormula:
+      "Approved Production Budget × Revenue Threshold Rate",
+    insuredLimitFormula: "Approved Production Budget × Insured Limit Rate",
+    basePremiumFormula: "Approved Production Budget × Base Premium Rate",
+    riskLoadingFormula: "Approved Production Budget × Risk Loading Rate",
+    substitutedFormula:
+      `(${approvedProductionBudgetRupees} × ${configuration.baseRate}) + (${approvedProductionBudgetRupees} × ${riskLoadingRate})`,
+    rounding: `Each INR amount is rounded to the nearest whole rupee.`,
+    result: totalPremiumRupees,
+  };
 
   return {
     status: "illustrative_only",
     assessmentStatus: "ASSESSED",
-    calculatedPremiumRupees,
-    estimatedPremiumRupees: calculatedPremiumRupees,
+    approvedProductionBudgetRupees,
+    revenueThresholdRupees,
+    insuredLimitRupees,
+    basePremiumRate: configuration.baseRate,
+    basePremiumRupees,
+    riskLoadingRate,
+    riskLoadingPremiumRupees,
+    totalPremiumRupees,
+    calculatedPremiumRupees: totalPremiumRupees,
+    estimatedPremiumRupees: totalPremiumRupees,
     configurationStatus: configuration.status,
     calculationConfigurationVersion: configuration.version,
     currency: configuration.currency,
     configurationVersion: configuration.version,
-    riskAssessment: {
-      assessmentStatus: riskAssessment.assessmentStatus,
-      riskScore: riskAssessment.riskScore,
-      riskCategory: riskAssessment.riskCategory,
-      assessmentTimestamp: riskAssessment.assessmentTimestamp,
-    },
+    riskAssessment: riskAssessmentSnapshot,
     inputs: {
-      insuredLimitRupees,
+      approvedProductionBudgetRupees,
+      revenueThresholdRate: configuration.revenueThresholdRate,
+      insuredLimitRate: configuration.insuredLimitRate,
       baseRate: configuration.baseRate,
-      riskMultiplier,
+      riskLoadingRate,
       riskCategory: riskAssessment.riskCategory,
     },
-    calculationBreakdown: {
-      formula: "insured limit × base rate × risk multiplier",
-      substitutedFormula:
-        `${insuredLimitRupees} × ${configuration.baseRate} × ${riskMultiplier}`,
-      unroundedPremium,
-      rounding: `Rounded to ${configuration.decimalPlaces} decimal places in ${configuration.currency}.`,
-      result: calculatedPremiumRupees,
-    },
+    calculationBreakdown,
     assumptions: [...configuration.assumptions],
   };
 }

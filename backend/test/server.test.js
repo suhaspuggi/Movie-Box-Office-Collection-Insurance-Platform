@@ -169,7 +169,9 @@ test("API estimates, persists and scopes production quote requests", async () =>
     const boxOfficeConfigResponse = await fetch(`${baseUrl}/api/box-office/config`);
     const boxOfficeConfig = await boxOfficeConfigResponse.json();
     assert.equal(boxOfficeConfigResponse.status, 200);
-    assert.equal(boxOfficeConfig.thresholdPercentage, null);
+    assert.equal(boxOfficeConfig.thresholdPercentage, 0.49);
+    assert.equal(boxOfficeConfig.budgetShareCapPercentage, 0.2);
+    assert.equal(boxOfficeConfig.basePremiumRate, 0.05);
     assert.equal(boxOfficeConfig.productPayoutCapRupees, null);
     assert.equal(boxOfficeConfig.paymentProviderConfigured, false);
 

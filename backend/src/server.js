@@ -572,6 +572,128 @@ function publicBoxOfficeApplication(application) {
   return result;
 }
 
+function currentApplicationBudget(application) {
+  return application.approvedProductionBudgetRupees ??
+    application.film?.productionBudgetRupees;
+}
+
+function createSavedRiskPremiumCalculation(application, reviewer, calculatedAt) {
+  const riskAssessment = application.riskAssessments?.at(-1);
+  if (!riskAssessment || riskAssessment.applicationId !== application.id) {
+    throw Object.assign(
+      new Error("Run and save a valid risk assessment for this application before calculating a premium."),
+      { status: 409 },
+    );
+  }
+  const calculation = calculateRiskBasedPremium({
+    approvedProductionBudgetRupees: currentApplicationBudget(application),
+    riskAssessment,
+  });
+  return {
+    id: randomUUID(),
+    applicationId: application.id,
+    ...calculation,
+    configurationSnapshot: structuredClone(boxOfficeConfig.riskBasedPremium),
+    calculatedAt,
+    reviewerId: reviewer.id,
+  };
+}
+
+function createPolicySnapshot(application, premiumCalculation, reviewer, issuedAt) {
+  const acceptedRevenueStreams = application.revenueStreams
+    .filter((stream) => stream.acceptanceStatus === "accepted")
+    .map((stream) => ({
+      id: stream.id,
+      category: stream.category,
+      classification: stream.classification,
+      currency: stream.currency,
+      acceptedNetRevenueRupees: stream.reviewerAcceptedNetRevenueRupees,
+      evidenceReference: stream.evidenceReference,
+      acceptedAt: stream.reviewHistory?.at(-1)?.occurredAt ?? null,
+    }));
+  const exclusionTerms = boxOfficeConfig.terms.filter(({ heading }) =>
+    /exclusions/i.test(heading),
+  );
+  const policyNumber =
+    `CS-BO-${new Date(issuedAt).getUTCFullYear()}-${randomBytes(5).toString("hex").toUpperCase()}`;
+  const financialSnapshot = {
+    approvedProductionBudgetRupees:
+      premiumCalculation.approvedProductionBudgetRupees,
+    revenueThresholdRupees: premiumCalculation.revenueThresholdRupees,
+    insuredLimitRupees: premiumCalculation.insuredLimitRupees,
+    basePremiumRate: premiumCalculation.basePremiumRate,
+    basePremiumRupees: premiumCalculation.basePremiumRupees,
+    riskLoadingRate: premiumCalculation.riskLoadingRate,
+    riskLoadingPremiumRupees: premiumCalculation.riskLoadingPremiumRupees,
+    totalPremiumRupees: premiumCalculation.totalPremiumRupees,
+    currency: premiumCalculation.currency,
+    configurationVersion: premiumCalculation.configurationVersion,
+    configurationSnapshot: structuredClone(
+      premiumCalculation.configurationSnapshot,
+    ),
+    riskAssessment: structuredClone(premiumCalculation.riskAssessment),
+  };
+  return {
+    id: policyNumber,
+    policyNumber,
+    status: "issued",
+    issuedAt,
+    issuedBy: reviewer.id,
+    activeAt: null,
+    movieReleaseDate: application.release.theatricalDate,
+    approvedProductionBudgetRupees:
+      financialSnapshot.approvedProductionBudgetRupees,
+    revenueThresholdRupees: financialSnapshot.revenueThresholdRupees,
+    insuredLimitRupees: financialSnapshot.insuredLimitRupees,
+    premiumRupees: financialSnapshot.totalPremiumRupees,
+    currency: financialSnapshot.currency,
+    financialSnapshot,
+    acceptedRevenueStreams,
+    policyTerms: {
+      version: boxOfficeConfig.termsVersion,
+      terms: structuredClone(boxOfficeConfig.terms),
+      unresolvedTerms: structuredClone(boxOfficeConfig.unresolvedTerms),
+      exclusions: structuredClone(exclusionTerms),
+    },
+    billingRules: {
+      status: application.payment?.status ?? "not_configured",
+      paymentProviderConfigured: boxOfficeConfig.paymentProviderConfigured,
+      installments: "not_configured",
+      paymentTerms: "not_configured",
+    },
+    claimRules: {
+      status: "human_review_required",
+      claimSteps: structuredClone(boxOfficeConfig.proposedClaimSteps),
+      coverageTrigger: boxOfficeConfig.coverageTrigger,
+      payoutFormula: boxOfficeConfig.payoutFormula,
+      deductible: "not_configured",
+    },
+    snapshot: {
+      issuedAt,
+      movieReleaseDate: application.release.theatricalDate,
+      financial: financialSnapshot,
+      acceptedRevenueStreams: structuredClone(acceptedRevenueStreams),
+      policyTerms: {
+        version: boxOfficeConfig.termsVersion,
+        terms: structuredClone(boxOfficeConfig.terms),
+        unresolvedTerms: structuredClone(boxOfficeConfig.unresolvedTerms),
+        exclusions: structuredClone(exclusionTerms),
+      },
+      billingRules: {
+        status: application.payment?.status ?? "not_configured",
+        installments: "not_configured",
+        paymentTerms: "not_configured",
+      },
+      claimRules: {
+        status: "human_review_required",
+        coverageTrigger: boxOfficeConfig.coverageTrigger,
+        payoutFormula: boxOfficeConfig.payoutFormula,
+        deductible: "not_configured",
+      },
+    },
+  };
+}
+
 function policyIsIssued(policy, recordStatus) {
   return Boolean(
     policy &&
@@ -584,17 +706,43 @@ function getCustomerPolicies(applications, quotes) {
   return [
     ...applications
       .filter((application) => policyIsIssued(application.policy, application.status))
-      .map((application) => ({
-        ...application.policy,
-        applicationId: application.id,
-        product: "box_office",
-        projectName: application.film.title,
-        policyNumber:
-          application.policy.policyNumber ??
-          application.policy.number ??
-          application.policy.id ??
-          "Policy number not provided",
-      })),
+      .map((application) => {
+        const policy = application.policy;
+        const payment = policy.billing ?? application.payment;
+        const premiumRupees =
+          policy.financialSnapshot?.totalPremiumRupees ??
+          policy.snapshot?.financial?.totalPremiumRupees ??
+          policy.premiumRupees ??
+          policy.premiumAmountRupees;
+        const paidAmountRupees = payment?.paidAmountRupees;
+        const billing =
+          payment && payment.status !== "not_configured"
+            ? {
+                ...payment,
+                ...(Number.isSafeInteger(premiumRupees) &&
+                Number.isSafeInteger(paidAmountRupees)
+                  ? {
+                      remainingBalanceRupees: Math.max(
+                        0,
+                        premiumRupees - paidAmountRupees,
+                      ),
+                    }
+                  : {}),
+              }
+            : null;
+        return {
+          ...policy,
+          billing,
+          applicationId: application.id,
+          product: "box_office",
+          projectName: application.film.title,
+          policyNumber:
+            policy.policyNumber ??
+            policy.number ??
+            policy.id ??
+            "Policy number not provided",
+        };
+      }),
     ...quotes
       .filter((quote) => policyIsIssued(quote.policy, quote.status))
       .map((quote) => ({
@@ -785,7 +933,8 @@ function customerDashboard(user) {
         user.email,
     },
     summary: {
-      activePolicies: policies.length,
+      activePolicies: policies.filter((policy) => policy.status === "active").length,
+      issuedPolicies: policies.filter((policy) => policy.status === "issued").length,
       applicationsInProgress: applications.filter((application) =>
         inProgressApplicationStatuses.has(application.status),
       ).length,
@@ -1151,6 +1300,9 @@ function recordApplicationReviewDecision(application, reviewer, decision, reason
   } else if (decision === "needs_clarification") {
     application.status = "additional_information_required";
     application.underwriting.status = "additional_information_required";
+  } else if (decision === "approved") {
+    application.status = "approved_for_issuance";
+    application.underwriting.status = "approved_for_issuance";
   }
   application.updatedAt = occurredAt;
   application.auditEvents = appendAuditEvent(
@@ -1185,6 +1337,65 @@ async function routeRequest(request, response) {
       financialDataService: movieFinancialDataService,
       loadApplication: (applicationId) =>
         store.boxOfficeApplications.find((candidate) => candidate.id === applicationId) ?? null,
+      saveAssessment: async (application, assessment, analysisRequest) => {
+        const reviewer = currentUser(analysisRequest);
+        if (!reviewer || !isUnderwriter(reviewer)) {
+          throw new Error("Reviewer session is no longer available.");
+        }
+        const savedAssessment = {
+          id: randomUUID(),
+          applicationId: application.id,
+          assessmentStatus: assessment.assessmentStatus,
+          riskScore: assessment.riskScore,
+          riskCategory: assessment.riskCategory,
+          assessmentTimestamp: assessment.assessmentTimestamp,
+          confidenceScore: assessment.dataQuality?.confidenceScore ?? null,
+          reviewerId: reviewer.id,
+        };
+        const previousAuditEvents = application.auditEvents;
+        const previousUpdatedAt = application.updatedAt;
+        const hadRiskAssessments = Array.isArray(application.riskAssessments);
+        application.riskAssessments ??= [];
+        application.riskAssessments.push(savedAssessment);
+        application.auditEvents = appendAuditEvent(
+          application,
+          "commercial_risk_assessment_saved",
+          reviewer.id,
+          {
+            riskAssessmentId: savedAssessment.id,
+            assessmentStatus: savedAssessment.assessmentStatus,
+            riskScore: savedAssessment.riskScore,
+            riskCategory: savedAssessment.riskCategory,
+            assessmentTimestamp: savedAssessment.assessmentTimestamp,
+          },
+        );
+        application.updatedAt = new Date().toISOString();
+        try {
+          await persistStore();
+        } catch (error) {
+          const assessmentIndex = application.riskAssessments.findIndex(
+            ({ id }) => id === savedAssessment.id,
+          );
+          if (assessmentIndex >= 0) {
+            application.riskAssessments.splice(assessmentIndex, 1);
+          }
+          if (!hadRiskAssessments && application.riskAssessments.length === 0) {
+            delete application.riskAssessments;
+          }
+          if (previousAuditEvents === undefined) {
+            delete application.auditEvents;
+          } else {
+            application.auditEvents = previousAuditEvents;
+          }
+          if (previousUpdatedAt === undefined) {
+            delete application.updatedAt;
+          } else {
+            application.updatedAt = previousUpdatedAt;
+          }
+          throw error;
+        }
+        return savedAssessment;
+      },
     })
   ) {
     return;
@@ -1433,6 +1644,12 @@ async function routeRequest(request, response) {
     );
     if (!application) {
       sendJson(response, 404, { error: "Box Office application not found." });
+      return;
+    }
+    if (application.policy) {
+      sendJson(response, 409, {
+        error: "Release-date changes require a separate policy endorsement after issuance.",
+      });
       return;
     }
     if (["withdrawn", "declined"].includes(application.status)) {
@@ -1717,6 +1934,57 @@ async function routeRequest(request, response) {
       sendJson(response, 422, { error: "Application decision must be a JSON object." });
       return;
     }
+    if (
+      Object.keys(body).some(
+        (key) => !["decision", "reason"].includes(key),
+      )
+    ) {
+      sendJson(response, 422, {
+        error: "Only a decision and reviewer reason may be submitted. Financial values are calculated from the saved application.",
+      });
+      return;
+    }
+    if (application.policy) {
+      sendJson(response, 409, { error: "This application already has an issued policy record." });
+      return;
+    }
+    if (body.decision === "approved") {
+      const savedRiskAssessment = application.riskAssessments?.at(-1);
+      if (!savedRiskAssessment || savedRiskAssessment.applicationId !== application.id) {
+        sendJson(response, 409, {
+          error: "A valid saved risk assessment is required before approving and issuing a policy record.",
+        });
+        return;
+      }
+      const currentBudget = currentApplicationBudget(application);
+      let expectedCalculation;
+      try {
+        expectedCalculation = calculateRiskBasedPremium({
+          approvedProductionBudgetRupees: currentBudget,
+          riskAssessment: savedRiskAssessment,
+        });
+      } catch (error) {
+        sendJson(response, error.status ?? 422, { error: error.message });
+        return;
+      }
+      const latestCalculation =
+        application.riskBasedPremiumCalculations?.at(-1);
+      if (
+        !latestCalculation ||
+        latestCalculation.riskAssessment?.id !== savedRiskAssessment.id ||
+        latestCalculation.approvedProductionBudgetRupees !== currentBudget ||
+        latestCalculation.configurationVersion !==
+          expectedCalculation.configurationVersion ||
+        latestCalculation.totalPremiumRupees !==
+          expectedCalculation.totalPremiumRupees
+      ) {
+        sendJson(response, 409, {
+          error: "Calculate and review the current premium breakdown before approving and issuing the policy record.",
+        });
+        return;
+      }
+    }
+    const previousApplication = structuredClone(application);
     let decision;
     try {
       decision = recordApplicationReviewDecision(
@@ -1725,17 +1993,51 @@ async function routeRequest(request, response) {
         body.decision,
         body.reason,
       );
+      if (body.decision === "approved") {
+        const issuedAt = decision.occurredAt;
+        application.approvedProductionBudgetRupees =
+          currentApplicationBudget(previousApplication);
+        application.policy = createPolicySnapshot(
+          application,
+          application.riskBasedPremiumCalculations.at(-1),
+          reviewer,
+          issuedAt,
+        );
+        application.status = "policy_issued";
+        application.underwriting.status = "policy_issued";
+        application.auditEvents = appendAuditEvent(
+          application,
+          "policy_issued",
+          reviewer.id,
+          {
+            policyNumber: application.policy.policyNumber,
+            financialSnapshot: application.policy.financialSnapshot,
+            reviewerDecisionAt: decision.occurredAt,
+          },
+          new Date(issuedAt),
+        );
+      }
+      await persistStore();
     } catch (error) {
-      sendJson(response, error.status ?? 422, { error: error.message });
+      Object.assign(application, previousApplication);
+      if (!Number.isInteger(error.status)) {
+        console.error("Reviewer application decision could not be saved.", error);
+      }
+      sendJson(response, error.status ?? 500, {
+        error: Number.isInteger(error.status)
+          ? error.message
+          : "Reviewer decision could not be saved. Try again.",
+      });
       return;
     }
-    await persistStore();
     sendJson(response, 200, {
       application: publicBoxOfficeApplication(application),
       decision,
-      policyIssued: false,
+      policyIssued: Boolean(application.policy),
       paymentProcessed: false,
-      disclaimer: "Academic reviewer decision only; no policy or payment is created.",
+      disclaimer: application.policy
+        ? "A prototype policy record was issued; it is not active and does not provide real insurance coverage."
+        : "Academic reviewer decision only; no policy or payment is created.",
     });
     return;
   }
@@ -1762,6 +2064,12 @@ async function routeRequest(request, response) {
     const application = store.boxOfficeApplications.find((candidate) => candidate.id === id);
     if (!application) {
       sendJson(response, 404, { error: "Box Office application not found." });
+      return;
+    }
+    if (application.policy) {
+      sendJson(response, 409, {
+        error: "This application has an issued policy snapshot; underwriting changes are closed.",
+      });
       return;
     }
     const body = await readJson(request);
@@ -1917,9 +2225,18 @@ async function routeRequest(request, response) {
       sendJson(response, 422, { error: "Calculation draft inputs must be a JSON object." });
       return;
     }
-    if (Object.hasOwn(body, "baseRate") || Object.hasOwn(body, "riskFactor")) {
+    const allowedDraftFields = new Set([
+      "configurationVersion",
+      "currency",
+      "benchmarkRupees",
+      "benchmarkApproved",
+      "benchmarkDecisionReason",
+      "eligibleLossRupees",
+      "reviewerNote",
+    ]);
+    if (Object.keys(body).some((key) => !allowedDraftFields.has(key))) {
       sendJson(response, 422, {
-        error: "Premium rate and risk multiplier are configuration-derived and cannot be reviewer-entered.",
+        error: "Calculation draft includes unsupported fields. Premium and risk inputs are configuration-derived.",
       });
       return;
     }
@@ -1974,31 +2291,31 @@ async function routeRequest(request, response) {
       sendJson(response, 422, { error: "Candidate eligible loss must be a non-negative whole-rupee amount." });
       return;
     }
-    const savedRiskBasedPremium = application.riskBasedPremiumCalculations?.at(-1);
-    if (!savedRiskBasedPremium?.riskAssessment) {
+    const savedRiskAssessment = application.riskAssessments?.at(-1);
+    if (!savedRiskAssessment) {
       sendJson(response, 409, {
-        error: "Run and save a risk-based premium calculation before creating a combined calculation draft.",
+        error: "Run and save a risk assessment before creating a combined calculation draft.",
+      });
+      return;
+    }
+    if (savedRiskAssessment.applicationId !== application.id) {
+      sendJson(response, 409, {
+        error: "The saved risk assessment does not belong to this application. Run a new assessment.",
       });
       return;
     }
     try {
       const revenue = calculateApplicationRevenue(application, configuration);
       const premiumEstimate = calculateRiskBasedPremium({
-        insuredLimitRupees: body.insuredLimitRupees,
-        riskAssessment: {
-          ...savedRiskBasedPremium.riskAssessment,
-          applicationId: application.id,
-        },
+        approvedProductionBudgetRupees: currentApplicationBudget(application),
+        riskAssessment: savedRiskAssessment,
       });
-      if (premiumEstimate.status === "insufficient_data") {
-        sendJson(response, 409, { error: premiumEstimate.message });
-        return;
-      }
       premiumEstimate.ratingInputs = {
-        insuredLimitRupees: premiumEstimate.inputs.insuredLimitRupees,
+        approvedProductionBudgetRupees:
+          premiumEstimate.approvedProductionBudgetRupees,
+        insuredLimitRupees: premiumEstimate.insuredLimitRupees,
         baseRate: premiumEstimate.inputs.baseRate,
-        riskFactor: premiumEstimate.inputs.riskMultiplier,
-        riskMultiplier: premiumEstimate.inputs.riskMultiplier,
+        riskLoadingRate: premiumEstimate.riskLoadingRate,
         riskCategory: premiumEstimate.inputs.riskCategory,
         currency: premiumEstimate.currency,
       };
@@ -2028,9 +2345,11 @@ async function routeRequest(request, response) {
         ),
         currency: configuration.currency,
         inputs: {
-          insuredLimitRupees: body.insuredLimitRupees,
+          approvedProductionBudgetRupees:
+            premiumEstimate.approvedProductionBudgetRupees,
+          insuredLimitRupees: premiumEstimate.insuredLimitRupees,
           baseRate: premiumEstimate.inputs.baseRate,
-          riskFactor: premiumEstimate.inputs.riskMultiplier,
+          riskLoadingRate: premiumEstimate.riskLoadingRate,
           benchmarkRupees: body.benchmarkRupees ?? null,
           benchmarkApproved: body.benchmarkApproved === true,
           eligibleLossRupees: eligibleLossInputRupees,
@@ -2080,7 +2399,7 @@ async function routeRequest(request, response) {
       );
       application.updatedAt = createdAt;
     } catch (error) {
-      sendJson(response, 422, { error: error.message });
+      sendJson(response, error.status ?? 422, { error: error.message });
       return;
     }
     await persistStore();
@@ -2098,69 +2417,55 @@ async function routeRequest(request, response) {
       sendJson(response, 404, { error: "Box Office application not found." });
       return;
     }
+    if (application.policy) {
+      sendJson(response, 409, {
+        error: "The issued policy snapshot is fixed; a new premium calculation cannot alter it.",
+      });
+      return;
+    }
     const body = await readJson(request);
     if (!isJsonObject(body)) {
       sendJson(response, 422, { error: "Risk-based premium inputs must be a JSON object." });
       return;
     }
-    if (
-      Object.keys(body).some(
-        (key) => !["insuredLimitRupees", "riskAssessment"].includes(key),
-      )
-    ) {
+    if (Object.keys(body).length > 0) {
       sendJson(response, 422, {
-        error: "Only insuredLimitRupees and the existing riskAssessment result are accepted.",
-      });
-      return;
-    }
-    if (body.riskAssessment?.applicationId !== application.id) {
-      sendJson(response, 422, {
-        error: "Risk assessment must belong to this saved application.",
-      });
-      return;
-    }
-    if (
-      typeof body.riskAssessment.assessmentTimestamp !== "string" ||
-      !Number.isFinite(Date.parse(body.riskAssessment.assessmentTimestamp)) ||
-      new Date(body.riskAssessment.assessmentTimestamp).toISOString() !==
-        body.riskAssessment.assessmentTimestamp
-    ) {
-      sendJson(response, 422, {
-        error: "A timestamped risk assessment result is required.",
+        error: "Premium inputs are calculated from the saved application and risk assessment; no financial values may be submitted.",
       });
       return;
     }
     let calculation;
     try {
-      calculation = calculateRiskBasedPremium({
-        insuredLimitRupees: body.insuredLimitRupees,
-        riskAssessment: body.riskAssessment,
-      });
+      calculation = createSavedRiskPremiumCalculation(
+        application,
+        reviewer,
+        new Date().toISOString(),
+      );
     } catch (error) {
-      sendJson(response, 422, { error: error.message });
+      sendJson(response, error.status ?? 422, { error: error.message });
       return;
     }
-    if (calculation.status === "insufficient_data") {
+    const existingCalculation = application.riskBasedPremiumCalculations?.find(
+      (saved) =>
+        saved.riskAssessment?.id === calculation.riskAssessment.id &&
+        saved.approvedProductionBudgetRupees ===
+          calculation.approvedProductionBudgetRupees &&
+        saved.configurationVersion === calculation.configurationVersion,
+    );
+    if (existingCalculation) {
       sendJson(response, 200, {
-        premiumCalculation: {
-          ...calculation,
-          applicationId: application.id,
-          calculatedAt: null,
-        },
+        premiumCalculation: existingCalculation,
+        reused: true,
       });
       return;
     }
-    const calculatedAt = new Date().toISOString();
-    const savedCalculation = {
-      id: randomUUID(),
-      applicationId: application.id,
-      ...calculation,
-      configurationSnapshot: structuredClone(boxOfficeConfig.riskBasedPremium),
-      calculatedAt,
-      reviewerId: reviewer.id,
-    };
+    const savedCalculation = calculation;
+    const calculatedAt = savedCalculation.calculatedAt;
     const previousAuditEvents = application.auditEvents;
     const previousUpdatedAt = application.updatedAt;
+    const hadPremiumCalculations = Array.isArray(
+      application.riskBasedPremiumCalculations,
+    );
     application.riskBasedPremiumCalculations ??= [];
     application.riskBasedPremiumCalculations.push(savedCalculation);
     application.auditEvents = appendAuditEvent(
@@ -2172,8 +2477,14 @@ async function routeRequest(request, response) {
         riskAssessmentTimestamp: calculation.riskAssessment.assessmentTimestamp,
         riskScore: calculation.riskAssessment.riskScore,
         riskCategory: calculation.riskAssessment.riskCategory,
-        insuredLimitRupees: calculation.inputs.insuredLimitRupees,
-        calculatedPremiumRupees: calculation.calculatedPremiumRupees,
+        approvedProductionBudgetRupees:
+          calculation.approvedProductionBudgetRupees,
+        revenueThresholdRupees: calculation.revenueThresholdRupees,
+        insuredLimitRupees: calculation.insuredLimitRupees,
+        basePremiumRupees: calculation.basePremiumRupees,
+        riskLoadingRate: calculation.riskLoadingRate,
+        riskLoadingPremiumRupees: calculation.riskLoadingPremiumRupees,
+        totalPremiumRupees: calculation.totalPremiumRupees,
         currency: calculation.currency,
         configurationVersion: calculation.configurationVersion,
       },
@@ -2182,7 +2493,18 @@ async function routeRequest(request, response) {
     try {
       await persistStore();
     } catch (error) {
-      application.riskBasedPremiumCalculations.pop();
+      const calculationIndex =
+        application.riskBasedPremiumCalculations.findIndex(
+          ({ id }) => id === savedCalculation.id,
+        );
+      if (calculationIndex >= 0) {
+        application.riskBasedPremiumCalculations.splice(calculationIndex, 1);
+      }
+      if (!hadPremiumCalculations &&
+        application.riskBasedPremiumCalculations.length === 0
+      ) {
+        delete application.riskBasedPremiumCalculations;
+      }
       if (previousAuditEvents === undefined) {
         delete application.auditEvents;
       } else {

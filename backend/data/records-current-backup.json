@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "users": [
+    {
+      "id": "02d45197-5294-4d97-881a-dc49f3080587",
+      "email": "user6@gmail.com",
+      "passwordSalt": "bc3dcf6b46b21bd4f0b83968a7d072db",
+      "passwordHash": "b2ed167e48c2b344b62d5025d94ba7ff423b0d8d3874fbe409d47e00534de37109093e94a6fb08b208d2fa6cbd5e43091c530279418c08e1a89d81a2f3ef5dbf",
+      "createdAt": "2026-11-03T17:59:11.660Z"
+    }
+  ],
+  "quotes": [],
+  "boxOfficeApplications": [],
+  "boxOfficeCalculationConfigurations": [
+    {
+      "version": "box-office-calculation-academic-v1",
+      "configuration": {
+        "version": "box-office-calculation-academic-v1",
+        "status": "illustrative_only",
+        "currency": "INR",
+        "premium": {
+          "baseRate": 0.08,
+          "riskFactor": 1.25,
+          "defaultInsuredLimitRupees": 300000000,
+          "maximumInsuredLimitRupees": 1000000000
+        },
+        "deductiblePercentage": 0.1,
+        "eligibleRevenueCategories": [
+          "theatrical_distribution",
+          "ott_streaming",
+          "satellite_television",
+          "music_audio"
+        ],
+        "approvals": {
+          "premiumMethodology": false,
+          "benchmark": false,
+          "coverageTrigger": false,
+          "qualifyingLoss": false,
+          "payoutFormula": false,
+          "revenueTreatment": false
+        }
+      },
+      "recordedAt": "2026-11-03T17:57:22.991Z"
+    }
+  ]
+}

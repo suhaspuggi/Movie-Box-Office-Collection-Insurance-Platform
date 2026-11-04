@@ -1,6 +1,9 @@
 const boxOfficeBaseRate = 0.08;
 const defaultBoxOfficeInsuredLimitRupees = 300000000;
 const maximumBoxOfficeInsuredLimitRupees = 1000000000;
+const lowRiskMultiplier = 1;
+const moderateRiskMultiplier = 1.25;
+const highRiskMultiplier = 1.5;
 
 export const deductibleConfig = {
   equipmentRupees: 10000,
@@ -57,8 +60,8 @@ export const boxOfficeConfig = {
     currency: "INR",
     premium: {
       baseRate: boxOfficeBaseRate,
-      riskFactor: 1.25,
-      defaultInsuredLimitRupees: 300000000,
+      riskFactor: moderateRiskMultiplier,
+      defaultInsuredLimitRupees: defaultBoxOfficeInsuredLimitRupees,
       maximumInsuredLimitRupees: maximumBoxOfficeInsuredLimitRupees,
     },
     deductiblePercentage: 0.1,
@@ -78,21 +81,20 @@ export const boxOfficeConfig = {
     },
   },
   riskBasedPremium: {
-    version: "box-office-risk-premium-academic-v1",
+    version: "box-office-risk-premium-academic-v2",
     status: "illustrative_only",
     currency: "INR",
-    baseRate: boxOfficeBaseRate,
-    defaultInsuredLimitRupees: defaultBoxOfficeInsuredLimitRupees,
-    maximumInsuredLimitRupees: maximumBoxOfficeInsuredLimitRupees,
-    decimalPlaces: 2,
-    riskMultipliers: {
-      low: 1,
-      moderate: 1.25,
-      high: 1.5,
+    revenueThresholdRate: 0.49,
+    insuredLimitRate: 0.2,
+    baseRate: 0.05,
+    riskLoadingRates: {
+      low: 0,
+      moderate: 0.02,
+      high: 0.04,
     },
     assumptions: [
-      "Base rate and risk multipliers are illustrative academic assumptions and are not actuarially validated.",
-      "Risk category is taken from the reviewer risk assessment; the premium service does not rerun or alter that assessment.",
+      "The 49% threshold, 20% insured limit, 5% base premium rate and risk-loading rates are configurable academic assumptions, not actuarially validated pricing.",
+      "Risk loading is selected from the existing saved risk assessment; the premium service does not rerun or alter that assessment.",
       "The calculation excludes taxes, fees, payment terms, and policy conditions.",
       "A calculated amount is not an approved premium, offer, binder, or policy.",
     ],
@@ -111,10 +113,10 @@ export const boxOfficeConfig = {
   ],
   revenueClassifications: ["contracted", "conditional", "forecast"],
   includedBenchmarkClassifications: ["contracted"],
-  thresholdPercentage: null,
+  thresholdPercentage: 0.49,
   productPayoutCapRupees: null,
-  budgetShareCapPercentage: null,
-  basePremiumRate: null,
+  budgetShareCapPercentage: 0.2,
+  basePremiumRate: 0.05,
   illustrativeRiskFactors: {
     producerTrackRecord: null,
     financingCertainty: null,
@@ -176,6 +178,7 @@ export const boxOfficeConfig = {
     "awaiting_payment",
     "approved_for_issuance",
     "policy_issued",
+    "active",
     "declined",
     "withdrawn",
   ],
@@ -248,7 +251,7 @@ export const boxOfficeConfig = {
     "Collect signed theatrical distribution and other relevant revenue agreements; separate contracted, conditional and forecast income.",
     "Prepare a release plan by market, date, format and distributor; identify tentative dates clearly.",
     "Gather the documents in the application checklist and confirm that each reference points to evidence you can provide securely when requested.",
-    "Understand that this prototype cannot quote, bind, issue a policy, accept payment or decide a claim.",
+    "Understand that this prototype may create an inactive academic policy record after approval, but cannot quote, bind or issue insurance, accept payment or decide a claim.",
   ],
   unresolvedTerms: [
     {
@@ -412,7 +415,7 @@ export const boxOfficeConfig = {
     },
     {
       heading: "Potential subject matter",
-      text: "A future product might consider specified film revenue rights subject to insurer acceptance and final policy wording. No revenue category, territory, collection definition, trigger, threshold, payout formula, deductible, sublimit, or maximum benefit is currently approved or configured.",
+      text: "A future product might consider specified film revenue rights subject to insurer acceptance and final policy wording. The 49% revenue threshold, 20% insured limit and premium rates are configurable academic assumptions only. No revenue category, territory, collection definition, coverage trigger, payout formula, deductible, sublimit or maximum benefit is approved.",
     },
     {
       heading: "Eligibility and underwriting",
@@ -436,7 +439,7 @@ export const boxOfficeConfig = {
     },
     {
       heading: "Payment and policy status",
-      text: "No payment provider is connected and no policy can be issued through this prototype. Application statuses such as under review are administrative only. They are not evidence of cover or an insurer decision.",
+      text: "No payment provider is connected. Reviewer approval may create an issued academic policy record with a frozen calculation snapshot, but it remains inactive and is not insurance coverage. No application status represents an active policy.",
     },
   ],
 };

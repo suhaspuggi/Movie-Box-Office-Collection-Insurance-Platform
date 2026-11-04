@@ -1,0 +1,1183 @@
+{
+  "version": 1,
+  "users": [
+    {
+      "id": "02d45197-5294-4d97-881a-dc49f3080587",
+      "email": "user6@gmail.com",
+      "passwordSalt": "bc3dcf6b46b21bd4f0b83968a7d072db",
+      "passwordHash": "b2ed167e48c2b344b62d5025d94ba7ff423b0d8d3874fbe409d47e00534de37109093e94a6fb08b208d2fa6cbd5e43091c530279418c08e1a89d81a2f3ef5dbf",
+      "createdAt": "2026-11-03T17:59:11.660Z"
+    },
+    {
+      "id": "94a1e820-d731-4b7c-bc59-f6283a805b9d",
+      "name": "Yuvaraj",
+      "email": "review@gmail.com",
+      "role": "reviewer",
+      "passwordSalt": "58d3577804a866166f652e46cd27bff3",
+      "passwordHash": "24f190cd30da92d92a174c4d9dfdfb5060b89f08cb61e3b82d4dc72f3919b8ad094824f03179fad22620955874e69400c154db85bbf80e97c7579f3c33b07e4c",
+      "createdAt": "2026-11-03T18:19:59.972Z"
+    },
+    {
+      "id": "17662157-06d2-47e3-8e2a-4bd6dbd907bb",
+      "email": "user1@gmail.com",
+      "passwordSalt": "140cb358e01f15f62e04d6a1d4081a8d",
+      "passwordHash": "801f34ed4b30685f6c4d26461b1d36801fdaf324415830cd06c771210cd655465a82a3c73e5a7247626badebe256f440499c22132ec33858a9d07f605040609d",
+      "createdAt": "2026-11-03T18:27:38.413Z"
+    }
+  ],
+  "quotes": [],
+  "boxOfficeApplications": [
+    {
+      "id": "BO-2026-A8DBE51482",
+      "ownerId": "02d45197-5294-4d97-881a-dc49f3080587",
+      "submissionId": "f86ed8ad-4380-4ae9-9f29-e87beb0532ff",
+      "product": "box_office",
+      "status": "submitted",
+      "createdAt": "2026-11-03T18:15:11.543Z",
+      "updatedAt": "2026-11-03T18:15:11.543Z",
+      "applicant": {
+        "name": "Yuvaraj",
+        "email": "user6@gmail.com",
+        "phone": "1234567890",
+        "company": "BluePeak Motion Pictures Pvt. Ltd",
+        "role": "Producer, rights-holder, authorized representative"
+      },
+      "film": {
+        "title": "Veera: The Untold Story",
+        "type": "Feature film",
+        "genre": "Action drama",
+        "language": "Kannada",
+        "productionCompany": "BluePeak Motion Pictures Pvt. Ltd.",
+        "directorName": "Arjun Dev",
+        "producerNames": [],
+        "castNames": [
+          "Fictional lead actor",
+          "fictional supporting actor"
+        ],
+        "territory": "India",
+        "productionBudgetRupees": 800000000,
+        "productionStatus": "Post-production",
+        "ownershipInterest": "Producer and rights-holder with financial interest in the film's production and eligible revenue.",
+        "financingSummary": "Production financed through producer equity and private financing. Final financing records are available for underwriting review.",
+        "priorFilmHistory": "Fictional test application. No verified filmography or track record supplied"
+      },
+      "release": {
+        "theatricalDate": "2027-12-15",
+        "dateCertainty": "tentative",
+        "distributor": "To be finalized",
+        "evidenceReference": "TEST-REL-001",
+        "schedule": [],
+        "scheduleNotes": "Planned theatrical release in India, followed by potential OTT, satellite and music licensing."
+      },
+      "collectionHistory": "No collection history; this is a prospective unreleased film.",
+      "revenueStreams": [
+        {
+          "category": "theatrical_distribution",
+          "classification": "contracted",
+          "currency": "INR",
+          "grossAmount": 1000000000,
+          "producerShareAmount": 600000000,
+          "deductionsAmount": 0,
+          "agreementReference": "TEST-DIST-001",
+          "counterparty": "Fictional distributor",
+          "territory": "India",
+          "evidenceReference": "TEST-REV-001",
+          "declaredNetProducerRevenue": 600000000,
+          "benchmarkEligible": false,
+          "acceptanceStatus": "pending_human_review",
+          "verificationStatus": "not_verified",
+          "reviewerEligibility": "pending_human_verification",
+          "id": "7bf98c8b-a506-4cfe-bd24-62d0da84e312",
+          "reviewerAcceptedNetRevenueRupees": null,
+          "verifiedNetProducerRevenueRupees": null,
+          "reviewHistory": []
+        }
+      ],
+      "selfDeclaredContractedNetRevenueRupees": 600000000,
+      "verifiedEligibleRevenueRupees": null,
+      "calculationDrafts": [],
+      "reviewDecisions": [],
+      "reviewFlags": [
+        {
+          "code": "budget_revenue_gap",
+          "details": "Self-declared contracted INR producer revenue is below the declared production budget.",
+          "differenceRupees": 200000000,
+          "differencePercentage": 25,
+          "reviewOnly": true
+        },
+        {
+          "code": "tentative_release_date",
+          "details": "Release date is tentative; confirmation requires human review.",
+          "reviewOnly": true
+        }
+      ],
+      "releaseConflicts": [],
+      "deadlines": {
+        "documentDueDate": "2027-11-15",
+        "premiumDueDate": "2027-11-15",
+        "documentDaysBeforeRelease": 30,
+        "premiumDaysBeforeRelease": 30,
+        "source": "academic planning rule only; not an insurance condition"
+      },
+      "documents": [
+        {
+          "id": "final_budget",
+          "label": "Final itemized film production budget",
+          "mandatory": true,
+          "status": "submitted",
+          "evidenceReference": "TEST-BUDGET-001",
+          "reviewedAt": null,
+          "reviewerNote": null
+        },
+        {
+          "id": "producer_authority",
+          "label": "Producer / production-company legal and authorization documents",
+          "mandatory": true,
+          "status": "submitted",
+          "evidenceReference": "TEST-LEGAL-001",
+          "reviewedAt": null,
+          "reviewerNote": null
+        },
+        {
+          "id": "rights_control",
+          "label": "Film ownership/control and revenue-rights evidence",
+          "mandatory": true,
+          "status": "submitted",
+          "evidenceReference": "TEST-RIGHTS-001",
+          "reviewedAt": null,
+          "reviewerNote": null
+        },
+        {
+          "id": "theatrical_distribution",
+          "label": "Signed theatrical distribution agreement",
+          "mandatory": true,
+          "status": "submitted",
+          "evidenceReference": "TEST-DIST-001",
+          "reviewedAt": null,
+          "reviewerNote": null
+        },
+        {
+          "id": "release_confirmation",
+          "label": "Confirmed theatrical release-date evidence",
+          "mandatory": true,
+          "status": "submitted",
+          "evidenceReference": "TEST-RELEASE-001",
+          "reviewedAt": null,
+          "reviewerNote": null
+        },
+        {
+          "id": "financing_records",
+          "label": "Relevant financing and supporting financial records",
+          "mandatory": true,
+          "status": "submitted",
+          "evidenceReference": "TEST-FINANCE-001",
+          "reviewedAt": null,
+          "reviewerNote": null
+        },
+        {
+          "id": "other_licenses",
+          "label": "OTT, satellite, music, overseas and other applicable licensing agreements",
+          "mandatory": false,
+          "status": "submitted",
+          "evidenceReference": "TEST-LICENSING-001",
+          "reviewedAt": null,
+          "reviewerNote": null
+        },
+        {
+          "id": "other_underwriting",
+          "label": "Other documents requested by underwriting",
+          "mandatory": false,
+          "status": "submitted",
+          "evidenceReference": "TEST-OTHER-001",
+          "reviewedAt": null,
+          "reviewerNote": null
+        }
+      ],
+      "underwriting": {
+        "status": "human_review_required",
+        "reviewerNotes": [],
+        "proposedTerms": null
+      },
+      "payment": {
+        "status": "not_configured",
+        "provider": null,
+        "paidAmountRupees": 0,
+        "settledAt": null
+      },
+      "policy": null,
+      "claims": [],
+      "consent": {
+        "product": "box_office",
+        "termsVersion": "box-office-draft-terms-v1",
+        "configurationVersion": "box-office-academic-v1",
+        "acknowledgements": [
+          {
+            "id": "box_office_terms_review",
+            "acceptedAt": "2026-11-03T18:15:11.543Z"
+          },
+          {
+            "id": "box_office_information_accuracy",
+            "acceptedAt": "2026-11-03T18:15:11.543Z"
+          },
+          {
+            "id": "box_office_no_offer",
+            "acceptedAt": "2026-11-03T18:15:11.543Z"
+          }
+        ],
+        "acceptedAt": "2026-11-03T18:15:11.543Z"
+      },
+      "auditEvents": [
+        {
+          "id": "529f857c-2cdc-400a-a790-dec9608d83ca",
+          "type": "application_submitted",
+          "actorId": "02d45197-5294-4d97-881a-dc49f3080587",
+          "occurredAt": "2026-11-03T18:15:11.544Z",
+          "details": {
+            "status": "submitted",
+            "termsVersion": "box-office-draft-terms-v1",
+            "configurationVersion": "box-office-academic-v1"
+          },
+          "previousHash": "0000000000000000000000000000000000000000000000000000000000000000",
+          "hash": "a9050bdab7cba5d9d38dc688930a1a2ab112141e356a901ef3266a3a17afdd9c"
+        }
+      ]
+    },
+    {
+      "id": "BO-2026-2DE91ADE77",
+      "ownerId": "17662157-06d2-47e3-8e2a-4bd6dbd907bb",
+      "submissionId": "331ecfe6-331e-429b-b37c-4e44ac008728",
+      "product": "box_office",
+      "status": "submitted",
+      "createdAt": "2026-11-03T18:34:21.921Z",
+      "updatedAt": "2026-11-04T05:12:13.963Z",
+      "applicant": {
+        "name": "Yuvaraj",
+        "email": "user1@gmail.com",
+        "phone": "1234567890",
+        "company": "Mythri Movie Makers",
+        "role": "Authorized representative — academic test"
+      },
+      "film": {
+        "title": "Dragon",
+        "type": "Feature film",
+        "genre": "Action, Crime, Drama",
+        "language": "Telugu",
+        "productionCompany": "Mythri Movie Makers; NTR Arts",
+        "directorName": "Prashanth Neel",
+        "producerNames": [
+          "Nandamuri Kalyan Ram",
+          "Y. Ravi Shankar"
+        ],
+        "castNames": [
+          "Jr NTR",
+          "Rukmini Vasanth",
+          "Anil Kapoor"
+        ],
+        "territory": "India",
+        "productionBudgetRupees": 3600000000,
+        "productionStatus": "In production",
+        "ownershipInterest": "Academic test submission. No verified applicant authorization or financial interest is asserted.",
+        "financingSummary": "Financing structure and source documents have not been publicly verified for this test submission.",
+        "priorFilmHistory": "Historical movie metadata may be used for academic risk analysis. No verified producer financial records supplied."
+      },
+      "release": {
+        "theatricalDate": "2027-11-06",
+        "dateCertainty": "confirmed",
+        "distributor": "Not publicly confirmed for this application",
+        "evidenceReference": "PUBLIC-RELEASE-DRAGON-2027",
+        "schedule": [],
+        "scheduleNotes": "Planned worldwide theatrical release. Other market-specific dates and distribution details are not verified."
+      },
+      "collectionHistory": "Not yet available. The film has not been released.",
+      "revenueStreams": [
+        {
+          "category": "theatrical_distribution",
+          "classification": "forecast",
+          "currency": "INR",
+          "grossAmount": 1000000000,
+          "producerShareAmount": 500000000,
+          "deductionsAmount": 0,
+          "agreementReference": "DEMO-PROJECTION-DRAGON",
+          "counterparty": "Not confirmed",
+          "territory": "India",
+          "evidenceReference": "ILLUSTRATIVE-PROJECTION-ONLY",
+          "declaredNetProducerRevenue": 500000000,
+          "benchmarkEligible": false,
+          "acceptanceStatus": "pending_human_review",
+          "verificationStatus": "not_verified",
+          "reviewerEligibility": "pending_human_verification",
+          "id": "6c59f931-b802-4934-9190-3e9f5e6fb382",
+          "reviewerAcceptedNetRevenueRupees": null,
+          "verifiedNetProducerRevenueRupees": null,
+          "reviewHistory": []
+        }
+      ],
+      "selfDeclaredContractedNetRevenueRupees": 0,
+      "verifiedEligibleRevenueRupees": null,
+      "calculationDrafts": [],
+      "reviewDecisions": [],
+      "reviewFlags": [
+        {
+          "code": "budget_revenue_gap",
+          "details": "Self-declared contracted INR producer revenue is below the declared production budget.",
+          "differenceRupees": 3600000000,
+          "differencePercentage": 100,
+          "reviewOnly": true
+        }
+      ],
+      "releaseConflicts": [],
+      "deadlines": {
+        "documentDueDate": "2027-10-07",
+        "premiumDueDate": "2027-10-07",
+        "documentDaysBeforeRelease": 30,
+        "premiumDaysBeforeRelease": 30,
+        "source": "academic planning rule only; not an insurance condition"
+      },
+      "documents": [
+        {
+          "id": "final_budget",
+          "label": "Final itemized film production budget",
+          "mandatory": true,
+          "status": "submitted",
+          "evidenceReference": "NOT-PROVIDED",
+          "reviewedAt": null,
+          "reviewerNote": null
+        },
+        {
+          "id": "producer_authority",
+          "label": "Producer / production-company legal and authorization documents",
+          "mandatory": true,
+          "status": "submitted",
+          "evidenceReference": "PUBLIC-RELEASE-DRAGON-2027",
+          "reviewedAt": null,
+          "reviewerNote": null
+        },
+        {
+          "id": "rights_control",
+          "label": "Film ownership/control and revenue-rights evidence",
+          "mandatory": true,
+          "status": "submitted",
+          "evidenceReference": "NOT-PROVIDED",
+          "reviewedAt": null,
+          "reviewerNote": null
+        },
+        {
+          "id": "theatrical_distribution",
+          "label": "Signed theatrical distribution agreement",
+          "mandatory": true,
+          "status": "submitted",
+          "evidenceReference": "NOT-PROVIDED",
+          "reviewedAt": null,
+          "reviewerNote": null
+        },
+        {
+          "id": "release_confirmation",
+          "label": "Confirmed theatrical release-date evidence",
+          "mandatory": true,
+          "status": "submitted",
+          "evidenceReference": "NOT-PROVIDED",
+          "reviewedAt": null,
+          "reviewerNote": null
+        },
+        {
+          "id": "financing_records",
+          "label": "Relevant financing and supporting financial records",
+          "mandatory": true,
+          "status": "submitted",
+          "evidenceReference": "NOT-PROVIDED",
+          "reviewedAt": null,
+          "reviewerNote": null
+        },
+        {
+          "id": "other_licenses",
+          "label": "OTT, satellite, music, overseas and other applicable licensing agreements",
+          "mandatory": false,
+          "status": "submitted",
+          "evidenceReference": "NOT-PROVIDED",
+          "reviewedAt": null,
+          "reviewerNote": null
+        },
+        {
+          "id": "other_underwriting",
+          "label": "Other documents requested by underwriting",
+          "mandatory": false,
+          "status": "submitted",
+          "evidenceReference": "NOT-PROVIDED",
+          "reviewedAt": null,
+          "reviewerNote": null
+        }
+      ],
+      "underwriting": {
+        "status": "human_review_required",
+        "reviewerNotes": [],
+        "proposedTerms": null
+      },
+      "payment": {
+        "status": "not_configured",
+        "provider": null,
+        "paidAmountRupees": 0,
+        "settledAt": null
+      },
+      "policy": null,
+      "claims": [],
+      "consent": {
+        "product": "box_office",
+        "termsVersion": "box-office-draft-terms-v1",
+        "configurationVersion": "box-office-academic-v1",
+        "acknowledgements": [
+          {
+            "id": "box_office_terms_review",
+            "acceptedAt": "2026-11-03T18:34:21.921Z"
+          },
+          {
+            "id": "box_office_information_accuracy",
+            "acceptedAt": "2026-11-03T18:34:21.921Z"
+          },
+          {
+            "id": "box_office_no_offer",
+            "acceptedAt": "2026-11-03T18:34:21.921Z"
+          }
+        ],
+        "acceptedAt": "2026-11-03T18:34:21.921Z"
+      },
+      "auditEvents": [
+        {
+          "id": "7a6e03eb-889f-4de8-b5ac-5f814fa37f07",
+          "type": "application_submitted",
+          "actorId": "17662157-06d2-47e3-8e2a-4bd6dbd907bb",
+          "occurredAt": "2026-11-03T18:34:21.922Z",
+          "details": {
+            "status": "submitted",
+            "termsVersion": "box-office-draft-terms-v1",
+            "configurationVersion": "box-office-academic-v1"
+          },
+          "previousHash": "0000000000000000000000000000000000000000000000000000000000000000",
+          "hash": "d501d33a21a1f849b582753fbb32a8ec1b4d2d963d62285d71363322e0b173c8"
+        },
+        {
+          "id": "bd360bc1-f8cc-4aa1-b083-60a3be711d2c",
+          "type": "risk_based_illustrative_premium_calculated",
+          "actorId": "94a1e820-d731-4b7c-bc59-f6283a805b9d",
+          "occurredAt": "2026-11-03T18:38:13.842Z",
+          "details": {
+            "premiumCalculationId": "151f7f52-a802-4ce4-866e-93711e631791",
+            "riskAssessmentTimestamp": "2026-11-03T18:34:53.860Z",
+            "riskScore": 55,
+            "riskCategory": "moderate",
+            "insuredLimitRupees": 300000000,
+            "calculatedPremiumRupees": 30000000,
+            "currency": "INR",
+            "configurationVersion": "box-office-risk-premium-academic-v1"
+          },
+          "previousHash": "d501d33a21a1f849b582753fbb32a8ec1b4d2d963d62285d71363322e0b173c8",
+          "hash": "897c24b0c75430f088151e877fa89c6b08558710464f3e9b91cfe75cf9cd7316"
+        },
+        {
+          "id": "d6dab2d7-d6ae-4be2-a0ec-72d7090f58ad",
+          "type": "commercial_risk_assessment_saved",
+          "actorId": "94a1e820-d731-4b7c-bc59-f6283a805b9d",
+          "occurredAt": "2026-11-03T18:58:46.054Z",
+          "details": {
+            "riskAssessmentId": "086b9131-72a1-44d3-9102-2352fab573c2",
+            "assessmentStatus": "INSUFFICIENT_DATA",
+            "riskScore": null,
+            "riskCategory": null,
+            "assessmentTimestamp": "2026-11-03T18:58:46.051Z"
+          },
+          "previousHash": "897c24b0c75430f088151e877fa89c6b08558710464f3e9b91cfe75cf9cd7316",
+          "hash": "faed7113b5e5a07267083e1fe7efe7fd73ee19722e3d3c1238d1d2084d0884c1"
+        },
+        {
+          "id": "56d6f1d6-742b-4de6-842f-58b6fcc4a614",
+          "type": "commercial_risk_assessment_saved",
+          "actorId": "94a1e820-d731-4b7c-bc59-f6283a805b9d",
+          "occurredAt": "2026-11-03T18:58:55.642Z",
+          "details": {
+            "riskAssessmentId": "86488539-6b5e-4a90-a673-c6b6b7ad76c9",
+            "assessmentStatus": "ASSESSED",
+            "riskScore": 44,
+            "riskCategory": "moderate",
+            "assessmentTimestamp": "2026-11-03T18:58:55.642Z"
+          },
+          "previousHash": "faed7113b5e5a07267083e1fe7efe7fd73ee19722e3d3c1238d1d2084d0884c1",
+          "hash": "e219459e6f8487509a317302055bfef80d6b5cace12c5fad30565ca22eb3ccfd"
+        },
+        {
+          "id": "7f28cf68-24c4-4d9c-9b98-6eb126d45b1f",
+          "type": "commercial_risk_assessment_saved",
+          "actorId": "94a1e820-d731-4b7c-bc59-f6283a805b9d",
+          "occurredAt": "2026-11-03T18:58:57.446Z",
+          "details": {
+            "riskAssessmentId": "223eb604-a3a8-4035-a574-50ad381e6acf",
+            "assessmentStatus": "ASSESSED",
+            "riskScore": 52,
+            "riskCategory": "moderate",
+            "assessmentTimestamp": "2026-11-03T18:58:57.446Z"
+          },
+          "previousHash": "e219459e6f8487509a317302055bfef80d6b5cace12c5fad30565ca22eb3ccfd",
+          "hash": "87daa5b6aa767c21e4a868e82539249f501ea358a2cb8f5aadf0fd56fe673061"
+        },
+        {
+          "id": "e2de7892-8c95-4306-95f7-f92c00ed2cc9",
+          "type": "commercial_risk_assessment_saved",
+          "actorId": "94a1e820-d731-4b7c-bc59-f6283a805b9d",
+          "occurredAt": "2026-11-03T19:05:14.890Z",
+          "details": {
+            "riskAssessmentId": "5a82ac98-b6d4-4c40-8512-2c55ec3396b2",
+            "assessmentStatus": "INSUFFICIENT_DATA",
+            "riskScore": null,
+            "riskCategory": null,
+            "assessmentTimestamp": "2026-11-03T19:05:14.887Z"
+          },
+          "previousHash": "87daa5b6aa767c21e4a868e82539249f501ea358a2cb8f5aadf0fd56fe673061",
+          "hash": "1cc00fafcd7c4721c35a799bb798c025458da2f796a571b8e2bf097468f80f31"
+        },
+        {
+          "id": "db306aaa-5869-4dac-9a99-d43ab0772748",
+          "type": "commercial_risk_assessment_saved",
+          "actorId": "94a1e820-d731-4b7c-bc59-f6283a805b9d",
+          "occurredAt": "2026-11-03T19:05:30.815Z",
+          "details": {
+            "riskAssessmentId": "ec04a7e7-f8b5-4b9d-84d7-311d10a2e477",
+            "assessmentStatus": "ASSESSED",
+            "riskScore": 44,
+            "riskCategory": "moderate",
+            "assessmentTimestamp": "2026-11-03T19:05:30.815Z"
+          },
+          "previousHash": "1cc00fafcd7c4721c35a799bb798c025458da2f796a571b8e2bf097468f80f31",
+          "hash": "78f00428c7f01900813a9c30b3d730f75b0af1f57ddf242f31077a4364a6806c"
+        },
+        {
+          "id": "294813e1-95ab-4a97-832b-55d7b7121d39",
+          "type": "commercial_risk_assessment_saved",
+          "actorId": "94a1e820-d731-4b7c-bc59-f6283a805b9d",
+          "occurredAt": "2026-11-03T19:05:31.783Z",
+          "details": {
+            "riskAssessmentId": "620bee4e-d6f2-46d7-b509-71bca0b2474d",
+            "assessmentStatus": "ASSESSED",
+            "riskScore": 52,
+            "riskCategory": "moderate",
+            "assessmentTimestamp": "2026-11-03T19:05:31.782Z"
+          },
+          "previousHash": "78f00428c7f01900813a9c30b3d730f75b0af1f57ddf242f31077a4364a6806c",
+          "hash": "d524e2902e871276076daaf5b2af28bc0fab2ac4d3ac0f99aeca4bc633bc1de6"
+        },
+        {
+          "id": "56c19ef8-ccb4-48a7-a243-03c856dac45b",
+          "type": "commercial_risk_assessment_saved",
+          "actorId": "94a1e820-d731-4b7c-bc59-f6283a805b9d",
+          "occurredAt": "2026-11-03T19:05:32.140Z",
+          "details": {
+            "riskAssessmentId": "1da93bca-d183-48ba-8520-531dfd4e4370",
+            "assessmentStatus": "ASSESSED",
+            "riskScore": 49,
+            "riskCategory": "moderate",
+            "assessmentTimestamp": "2026-11-03T19:05:32.140Z"
+          },
+          "previousHash": "d524e2902e871276076daaf5b2af28bc0fab2ac4d3ac0f99aeca4bc633bc1de6",
+          "hash": "f70ce64d5bc6340a63c56be994e4ff432bfc482aa8e219db5ee407d4b3d9dfed"
+        },
+        {
+          "id": "aac8755b-f04c-45bb-be6d-c05a81044dc2",
+          "type": "commercial_risk_assessment_saved",
+          "actorId": "94a1e820-d731-4b7c-bc59-f6283a805b9d",
+          "occurredAt": "2026-11-03T19:05:33.528Z",
+          "details": {
+            "riskAssessmentId": "8054adaf-bbdf-4f32-bdef-4bc8785740a6",
+            "assessmentStatus": "ASSESSED",
+            "riskScore": 52,
+            "riskCategory": "moderate",
+            "assessmentTimestamp": "2026-11-03T19:05:33.527Z"
+          },
+          "previousHash": "f70ce64d5bc6340a63c56be994e4ff432bfc482aa8e219db5ee407d4b3d9dfed",
+          "hash": "63f15cf75d7527e3810d609c726d6a75f7db952801d69c4c51a978532c357723"
+        },
+        {
+          "id": "d1fdec35-91be-493f-8679-2376c85864eb",
+          "type": "commercial_risk_assessment_saved",
+          "actorId": "94a1e820-d731-4b7c-bc59-f6283a805b9d",
+          "occurredAt": "2026-11-03T19:05:34.736Z",
+          "details": {
+            "riskAssessmentId": "c772cfd0-0550-493b-b9c8-7a9bfef561bb",
+            "assessmentStatus": "ASSESSED",
+            "riskScore": 52,
+            "riskCategory": "moderate",
+            "assessmentTimestamp": "2026-11-03T19:05:34.736Z"
+          },
+          "previousHash": "63f15cf75d7527e3810d609c726d6a75f7db952801d69c4c51a978532c357723",
+          "hash": "9daf4d55df6703d2f828862b49fa574e3d6f945f5b25cd1bffda244955a2ccbc"
+        },
+        {
+          "id": "a2737244-3c83-49e8-84f7-d2a4d12e1220",
+          "type": "commercial_risk_assessment_saved",
+          "actorId": "94a1e820-d731-4b7c-bc59-f6283a805b9d",
+          "occurredAt": "2026-11-03T19:05:35.607Z",
+          "details": {
+            "riskAssessmentId": "2e20e8e1-5de1-410c-b848-a9408df85e6c",
+            "assessmentStatus": "ASSESSED",
+            "riskScore": 55,
+            "riskCategory": "moderate",
+            "assessmentTimestamp": "2026-11-03T19:05:35.604Z"
+          },
+          "previousHash": "9daf4d55df6703d2f828862b49fa574e3d6f945f5b25cd1bffda244955a2ccbc",
+          "hash": "4f5300bd68c5e2f2a18d8ef60bd703a4afb784d1b07a65908d33ce79b5cf475d"
+        },
+        {
+          "id": "b1026859-b169-4fa5-9a4b-ada949345e04",
+          "type": "commercial_risk_assessment_saved",
+          "actorId": "94a1e820-d731-4b7c-bc59-f6283a805b9d",
+          "occurredAt": "2026-11-03T19:05:42.043Z",
+          "details": {
+            "riskAssessmentId": "214bf993-3d36-4336-95d3-50e6dcbc9afd",
+            "assessmentStatus": "ASSESSED",
+            "riskScore": 55,
+            "riskCategory": "moderate",
+            "assessmentTimestamp": "2026-11-03T19:05:42.043Z"
+          },
+          "previousHash": "4f5300bd68c5e2f2a18d8ef60bd703a4afb784d1b07a65908d33ce79b5cf475d",
+          "hash": "db3ece05a506e7d6726eb69d9ed7c65d127d3f61a2fa542d1a12437c6717d6c9"
+        },
+        {
+          "id": "c3897af7-1693-4bf6-8273-6e25f5691aef",
+          "type": "risk_based_illustrative_premium_calculated",
+          "actorId": "94a1e820-d731-4b7c-bc59-f6283a805b9d",
+          "occurredAt": "2026-11-03T19:05:47.348Z",
+          "details": {
+            "premiumCalculationId": "6067145d-568b-45ef-ac44-a56db70ba72a",
+            "riskAssessmentTimestamp": "2026-11-03T19:05:42.043Z",
+            "riskScore": 55,
+            "riskCategory": "moderate",
+            "insuredLimitRupees": 300000000,
+            "calculatedPremiumRupees": 30000000,
+            "currency": "INR",
+            "configurationVersion": "box-office-risk-premium-academic-v1"
+          },
+          "previousHash": "db3ece05a506e7d6726eb69d9ed7c65d127d3f61a2fa542d1a12437c6717d6c9",
+          "hash": "a02312b5c9c8e597f72d9ce4c1d56227b3df997dcf5f4a1b02877264a651c77a"
+        },
+        {
+          "id": "94e5a16a-afc4-4f46-b342-0a883c8f6d4c",
+          "type": "commercial_risk_assessment_saved",
+          "actorId": "94a1e820-d731-4b7c-bc59-f6283a805b9d",
+          "occurredAt": "2026-11-04T05:11:49.335Z",
+          "details": {
+            "riskAssessmentId": "805c3bd3-43d4-4999-868f-3a6dd874c1d9",
+            "assessmentStatus": "INSUFFICIENT_DATA",
+            "riskScore": null,
+            "riskCategory": null,
+            "assessmentTimestamp": "2026-11-04T05:11:49.333Z"
+          },
+          "previousHash": "a02312b5c9c8e597f72d9ce4c1d56227b3df997dcf5f4a1b02877264a651c77a",
+          "hash": "f8afededac42406ac5579abc1994770b29addad23b9c19b4da3e839d58011a44"
+        },
+        {
+          "id": "8f5bed38-a8f1-4753-896e-54f6978b3f86",
+          "type": "commercial_risk_assessment_saved",
+          "actorId": "94a1e820-d731-4b7c-bc59-f6283a805b9d",
+          "occurredAt": "2026-11-04T05:11:57.441Z",
+          "details": {
+            "riskAssessmentId": "e5073bdc-6111-4a91-a012-bfdaa3ff1316",
+            "assessmentStatus": "ASSESSED",
+            "riskScore": 44,
+            "riskCategory": "moderate",
+            "assessmentTimestamp": "2026-11-04T05:11:57.440Z"
+          },
+          "previousHash": "f8afededac42406ac5579abc1994770b29addad23b9c19b4da3e839d58011a44",
+          "hash": "2a1aba9242ae9309160c1f0008ad66b54e639aa3bf0c2c5775037b111fb4c602"
+        },
+        {
+          "id": "b9d6c50b-0c9a-4494-9128-ba7bf82e47ca",
+          "type": "commercial_risk_assessment_saved",
+          "actorId": "94a1e820-d731-4b7c-bc59-f6283a805b9d",
+          "occurredAt": "2026-11-04T05:11:58.275Z",
+          "details": {
+            "riskAssessmentId": "0a337ba9-4eb9-4abe-b869-ca91debdaae6",
+            "assessmentStatus": "ASSESSED",
+            "riskScore": 52,
+            "riskCategory": "moderate",
+            "assessmentTimestamp": "2026-11-04T05:11:58.275Z"
+          },
+          "previousHash": "2a1aba9242ae9309160c1f0008ad66b54e639aa3bf0c2c5775037b111fb4c602",
+          "hash": "aaa65e0a228cf575ff93279f34ccf65c8d02b9e34e57a3e02aa7b91a1cc7b95a"
+        },
+        {
+          "id": "1f4b4a6c-dc41-4d95-9d05-8c6f4ec1b6f1",
+          "type": "commercial_risk_assessment_saved",
+          "actorId": "94a1e820-d731-4b7c-bc59-f6283a805b9d",
+          "occurredAt": "2026-11-04T05:11:58.366Z",
+          "details": {
+            "riskAssessmentId": "1daa56ff-830c-4702-bbe9-46b1cd089123",
+            "assessmentStatus": "ASSESSED",
+            "riskScore": 49,
+            "riskCategory": "moderate",
+            "assessmentTimestamp": "2026-11-04T05:11:58.366Z"
+          },
+          "previousHash": "aaa65e0a228cf575ff93279f34ccf65c8d02b9e34e57a3e02aa7b91a1cc7b95a",
+          "hash": "a22d491efc674dcee1ffb4f5734001c725892abb89d209b35d5a9b1ba9e9d1da"
+        },
+        {
+          "id": "ef225d17-3681-48a1-aacd-061224f0c23d",
+          "type": "commercial_risk_assessment_saved",
+          "actorId": "94a1e820-d731-4b7c-bc59-f6283a805b9d",
+          "occurredAt": "2026-11-04T05:11:59.388Z",
+          "details": {
+            "riskAssessmentId": "2c0fc8c1-f994-45ca-9b48-7902656e146a",
+            "assessmentStatus": "ASSESSED",
+            "riskScore": 52,
+            "riskCategory": "moderate",
+            "assessmentTimestamp": "2026-11-04T05:11:59.388Z"
+          },
+          "previousHash": "a22d491efc674dcee1ffb4f5734001c725892abb89d209b35d5a9b1ba9e9d1da",
+          "hash": "7d98b213479a733ff16238e5d1052481ecfbc62ae43ce3ca72466827faf476ba"
+        },
+        {
+          "id": "fc9e6e5e-04eb-4c54-9c9b-1c6c0d2ed989",
+          "type": "commercial_risk_assessment_saved",
+          "actorId": "94a1e820-d731-4b7c-bc59-f6283a805b9d",
+          "occurredAt": "2026-11-04T05:11:59.915Z",
+          "details": {
+            "riskAssessmentId": "86bc3298-e167-440f-8cef-86c7db5d112c",
+            "assessmentStatus": "ASSESSED",
+            "riskScore": 52,
+            "riskCategory": "moderate",
+            "assessmentTimestamp": "2026-11-04T05:11:59.915Z"
+          },
+          "previousHash": "7d98b213479a733ff16238e5d1052481ecfbc62ae43ce3ca72466827faf476ba",
+          "hash": "36cf96097c6dcf630638f030529f64cb78593104e2dd8fd42c33f6e2d6603117"
+        },
+        {
+          "id": "2e9944a2-d00b-4516-b0e6-0e4377711a18",
+          "type": "commercial_risk_assessment_saved",
+          "actorId": "94a1e820-d731-4b7c-bc59-f6283a805b9d",
+          "occurredAt": "2026-11-04T05:12:01.075Z",
+          "details": {
+            "riskAssessmentId": "5d809550-7251-4b4f-a65d-6de11006ca3f",
+            "assessmentStatus": "ASSESSED",
+            "riskScore": 55,
+            "riskCategory": "moderate",
+            "assessmentTimestamp": "2026-11-04T05:12:01.075Z"
+          },
+          "previousHash": "36cf96097c6dcf630638f030529f64cb78593104e2dd8fd42c33f6e2d6603117",
+          "hash": "e99be4bdbff62f7321c5e147888532dee77d129d2d570d6b86cf28496a96aa88"
+        },
+        {
+          "id": "f2218a82-bc06-41e5-a42f-3fccc21efdf3",
+          "type": "risk_based_illustrative_premium_calculated",
+          "actorId": "94a1e820-d731-4b7c-bc59-f6283a805b9d",
+          "occurredAt": "2026-11-04T05:12:13.963Z",
+          "details": {
+            "premiumCalculationId": "0bcba8ef-bf1d-416a-8a0c-e21d3d5c2bc8",
+            "riskAssessmentTimestamp": "2026-11-04T05:12:01.075Z",
+            "riskScore": 55,
+            "riskCategory": "moderate",
+            "insuredLimitRupees": 300000000,
+            "calculatedPremiumRupees": 30000000,
+            "currency": "INR",
+            "configurationVersion": "box-office-risk-premium-academic-v1"
+          },
+          "previousHash": "e99be4bdbff62f7321c5e147888532dee77d129d2d570d6b86cf28496a96aa88",
+          "hash": "155cb5d552c1a612ba76d41fc689d90e5446d0267424f1aad4e029114e046dc2"
+        }
+      ],
+      "riskBasedPremiumCalculations": [
+        {
+          "id": "151f7f52-a802-4ce4-866e-93711e631791",
+          "applicationId": "BO-2026-2DE91ADE77",
+          "status": "illustrative_only",
+          "assessmentStatus": "ASSESSED",
+          "calculatedPremiumRupees": 30000000,
+          "estimatedPremiumRupees": 30000000,
+          "configurationStatus": "illustrative_only",
+          "calculationConfigurationVersion": "box-office-risk-premium-academic-v1",
+          "currency": "INR",
+          "configurationVersion": "box-office-risk-premium-academic-v1",
+          "riskAssessment": {
+            "assessmentStatus": "ASSESSED",
+            "riskScore": 55,
+            "riskCategory": "moderate",
+            "assessmentTimestamp": "2026-11-03T18:34:53.860Z"
+          },
+          "inputs": {
+            "insuredLimitRupees": 300000000,
+            "baseRate": 0.08,
+            "riskMultiplier": 1.25,
+            "riskCategory": "moderate"
+          },
+          "calculationBreakdown": {
+            "formula": "insured limit × base rate × risk multiplier",
+            "substitutedFormula": "300000000 × 0.08 × 1.25",
+            "unroundedPremium": 30000000,
+            "rounding": "Rounded to 2 decimal places in INR.",
+            "result": 30000000
+          },
+          "assumptions": [
+            "Base rate and risk multipliers are illustrative academic assumptions and are not actuarially validated.",
+            "Risk category is taken from the reviewer risk assessment; the premium service does not rerun or alter that assessment.",
+            "The calculation excludes taxes, fees, payment terms, and policy conditions.",
+            "A calculated amount is not an approved premium, offer, binder, or policy."
+          ],
+          "configurationSnapshot": {
+            "version": "box-office-risk-premium-academic-v1",
+            "status": "illustrative_only",
+            "currency": "INR",
+            "baseRate": 0.08,
+            "defaultInsuredLimitRupees": 300000000,
+            "maximumInsuredLimitRupees": 1000000000,
+            "decimalPlaces": 2,
+            "riskMultipliers": {
+              "low": 1,
+              "moderate": 1.25,
+              "high": 1.5
+            },
+            "assumptions": [
+              "Base rate and risk multipliers are illustrative academic assumptions and are not actuarially validated.",
+              "Risk category is taken from the reviewer risk assessment; the premium service does not rerun or alter that assessment.",
+              "The calculation excludes taxes, fees, payment terms, and policy conditions.",
+              "A calculated amount is not an approved premium, offer, binder, or policy."
+            ]
+          },
+          "calculatedAt": "2026-11-03T18:38:13.842Z",
+          "reviewerId": "94a1e820-d731-4b7c-bc59-f6283a805b9d"
+        },
+        {
+          "id": "6067145d-568b-45ef-ac44-a56db70ba72a",
+          "applicationId": "BO-2026-2DE91ADE77",
+          "status": "illustrative_only",
+          "assessmentStatus": "ASSESSED",
+          "calculatedPremiumRupees": 30000000,
+          "estimatedPremiumRupees": 30000000,
+          "configurationStatus": "illustrative_only",
+          "calculationConfigurationVersion": "box-office-risk-premium-academic-v1",
+          "currency": "INR",
+          "configurationVersion": "box-office-risk-premium-academic-v1",
+          "riskAssessment": {
+            "id": "214bf993-3d36-4336-95d3-50e6dcbc9afd",
+            "applicationId": "BO-2026-2DE91ADE77",
+            "assessmentStatus": "ASSESSED",
+            "riskScore": 55,
+            "riskCategory": "moderate",
+            "assessmentTimestamp": "2026-11-03T19:05:42.043Z",
+            "reviewerId": "94a1e820-d731-4b7c-bc59-f6283a805b9d"
+          },
+          "inputs": {
+            "insuredLimitRupees": 300000000,
+            "baseRate": 0.08,
+            "riskMultiplier": 1.25,
+            "riskCategory": "moderate"
+          },
+          "calculationBreakdown": {
+            "formula": "Illustrative Premium = Insured Limit × Base Rate × Risk Multiplier",
+            "substitutedFormula": "300000000 × 0.08 × 1.25",
+            "unroundedPremium": 30000000,
+            "rounding": "Rounded to 2 decimal places in INR.",
+            "result": 30000000
+          },
+          "assumptions": [
+            "Base rate and risk multipliers are illustrative academic assumptions and are not actuarially validated.",
+            "Risk category is taken from the reviewer risk assessment; the premium service does not rerun or alter that assessment.",
+            "The calculation excludes taxes, fees, payment terms, and policy conditions.",
+            "A calculated amount is not an approved premium, offer, binder, or policy."
+          ],
+          "configurationSnapshot": {
+            "version": "box-office-risk-premium-academic-v1",
+            "status": "illustrative_only",
+            "currency": "INR",
+            "baseRate": 0.08,
+            "defaultInsuredLimitRupees": 300000000,
+            "maximumInsuredLimitRupees": 1000000000,
+            "decimalPlaces": 2,
+            "riskMultipliers": {
+              "low": 1,
+              "moderate": 1.25,
+              "high": 1.5
+            },
+            "assumptions": [
+              "Base rate and risk multipliers are illustrative academic assumptions and are not actuarially validated.",
+              "Risk category is taken from the reviewer risk assessment; the premium service does not rerun or alter that assessment.",
+              "The calculation excludes taxes, fees, payment terms, and policy conditions.",
+              "A calculated amount is not an approved premium, offer, binder, or policy."
+            ]
+          },
+          "calculatedAt": "2026-11-03T19:05:47.347Z",
+          "reviewerId": "94a1e820-d731-4b7c-bc59-f6283a805b9d"
+        },
+        {
+          "id": "0bcba8ef-bf1d-416a-8a0c-e21d3d5c2bc8",
+          "applicationId": "BO-2026-2DE91ADE77",
+          "status": "illustrative_only",
+          "assessmentStatus": "ASSESSED",
+          "calculatedPremiumRupees": 30000000,
+          "estimatedPremiumRupees": 30000000,
+          "configurationStatus": "illustrative_only",
+          "calculationConfigurationVersion": "box-office-risk-premium-academic-v1",
+          "currency": "INR",
+          "configurationVersion": "box-office-risk-premium-academic-v1",
+          "riskAssessment": {
+            "id": "5d809550-7251-4b4f-a65d-6de11006ca3f",
+            "applicationId": "BO-2026-2DE91ADE77",
+            "assessmentStatus": "ASSESSED",
+            "riskScore": 55,
+            "riskCategory": "moderate",
+            "assessmentTimestamp": "2026-11-04T05:12:01.075Z",
+            "reviewerId": "94a1e820-d731-4b7c-bc59-f6283a805b9d"
+          },
+          "inputs": {
+            "insuredLimitRupees": 300000000,
+            "baseRate": 0.08,
+            "riskMultiplier": 1.25,
+            "riskCategory": "moderate"
+          },
+          "calculationBreakdown": {
+            "formula": "Illustrative Premium = Insured Limit × Base Rate × Risk Multiplier",
+            "substitutedFormula": "300000000 × 0.08 × 1.25",
+            "unroundedPremium": 30000000,
+            "rounding": "Rounded to 2 decimal places in INR.",
+            "result": 30000000
+          },
+          "assumptions": [
+            "Base rate and risk multipliers are illustrative academic assumptions and are not actuarially validated.",
+            "Risk category is taken from the reviewer risk assessment; the premium service does not rerun or alter that assessment.",
+            "The calculation excludes taxes, fees, payment terms, and policy conditions.",
+            "A calculated amount is not an approved premium, offer, binder, or policy."
+          ],
+          "configurationSnapshot": {
+            "version": "box-office-risk-premium-academic-v1",
+            "status": "illustrative_only",
+            "currency": "INR",
+            "baseRate": 0.08,
+            "defaultInsuredLimitRupees": 300000000,
+            "maximumInsuredLimitRupees": 1000000000,
+            "decimalPlaces": 2,
+            "riskMultipliers": {
+              "low": 1,
+              "moderate": 1.25,
+              "high": 1.5
+            },
+            "assumptions": [
+              "Base rate and risk multipliers are illustrative academic assumptions and are not actuarially validated.",
+              "Risk category is taken from the reviewer risk assessment; the premium service does not rerun or alter that assessment.",
+              "The calculation excludes taxes, fees, payment terms, and policy conditions.",
+              "A calculated amount is not an approved premium, offer, binder, or policy."
+            ]
+          },
+          "calculatedAt": "2026-11-04T05:12:13.963Z",
+          "reviewerId": "94a1e820-d731-4b7c-bc59-f6283a805b9d"
+        }
+      ],
+      "riskAssessments": [
+        {
+          "id": "086b9131-72a1-44d3-9102-2352fab573c2",
+          "applicationId": "BO-2026-2DE91ADE77",
+          "assessmentStatus": "INSUFFICIENT_DATA",
+          "riskScore": null,
+          "riskCategory": null,
+          "assessmentTimestamp": "2026-11-03T18:58:46.051Z",
+          "confidenceScore": 0,
+          "reviewerId": "94a1e820-d731-4b7c-bc59-f6283a805b9d"
+        },
+        {
+          "id": "86488539-6b5e-4a90-a673-c6b6b7ad76c9",
+          "applicationId": "BO-2026-2DE91ADE77",
+          "assessmentStatus": "ASSESSED",
+          "riskScore": 44,
+          "riskCategory": "moderate",
+          "assessmentTimestamp": "2026-11-03T18:58:55.642Z",
+          "confidenceScore": 14,
+          "reviewerId": "94a1e820-d731-4b7c-bc59-f6283a805b9d"
+        },
+        {
+          "id": "223eb604-a3a8-4035-a574-50ad381e6acf",
+          "applicationId": "BO-2026-2DE91ADE77",
+          "assessmentStatus": "ASSESSED",
+          "riskScore": 52,
+          "riskCategory": "moderate",
+          "assessmentTimestamp": "2026-11-03T18:58:57.446Z",
+          "confidenceScore": 16,
+          "reviewerId": "94a1e820-d731-4b7c-bc59-f6283a805b9d"
+        },
+        {
+          "id": "5a82ac98-b6d4-4c40-8512-2c55ec3396b2",
+          "applicationId": "BO-2026-2DE91ADE77",
+          "assessmentStatus": "INSUFFICIENT_DATA",
+          "riskScore": null,
+          "riskCategory": null,
+          "assessmentTimestamp": "2026-11-03T19:05:14.887Z",
+          "confidenceScore": 0,
+          "reviewerId": "94a1e820-d731-4b7c-bc59-f6283a805b9d"
+        },
+        {
+          "id": "ec04a7e7-f8b5-4b9d-84d7-311d10a2e477",
+          "applicationId": "BO-2026-2DE91ADE77",
+          "assessmentStatus": "ASSESSED",
+          "riskScore": 44,
+          "riskCategory": "moderate",
+          "assessmentTimestamp": "2026-11-03T19:05:30.815Z",
+          "confidenceScore": 14,
+          "reviewerId": "94a1e820-d731-4b7c-bc59-f6283a805b9d"
+        },
+        {
+          "id": "620bee4e-d6f2-46d7-b509-71bca0b2474d",
+          "applicationId": "BO-2026-2DE91ADE77",
+          "assessmentStatus": "ASSESSED",
+          "riskScore": 52,
+          "riskCategory": "moderate",
+          "assessmentTimestamp": "2026-11-03T19:05:31.782Z",
+          "confidenceScore": 16,
+          "reviewerId": "94a1e820-d731-4b7c-bc59-f6283a805b9d"
+        },
+        {
+          "id": "1da93bca-d183-48ba-8520-531dfd4e4370",
+          "applicationId": "BO-2026-2DE91ADE77",
+          "assessmentStatus": "ASSESSED",
+          "riskScore": 49,
+          "riskCategory": "moderate",
+          "assessmentTimestamp": "2026-11-03T19:05:32.140Z",
+          "confidenceScore": 14,
+          "reviewerId": "94a1e820-d731-4b7c-bc59-f6283a805b9d"
+        },
+        {
+          "id": "8054adaf-bbdf-4f32-bdef-4bc8785740a6",
+          "applicationId": "BO-2026-2DE91ADE77",
+          "assessmentStatus": "ASSESSED",
+          "riskScore": 52,
+          "riskCategory": "moderate",
+          "assessmentTimestamp": "2026-11-03T19:05:33.527Z",
+          "confidenceScore": 15,
+          "reviewerId": "94a1e820-d731-4b7c-bc59-f6283a805b9d"
+        },
+        {
+          "id": "c772cfd0-0550-493b-b9c8-7a9bfef561bb",
+          "applicationId": "BO-2026-2DE91ADE77",
+          "assessmentStatus": "ASSESSED",
+          "riskScore": 52,
+          "riskCategory": "moderate",
+          "assessmentTimestamp": "2026-11-03T19:05:34.736Z",
+          "confidenceScore": 12,
+          "reviewerId": "94a1e820-d731-4b7c-bc59-f6283a805b9d"
+        },
+        {
+          "id": "2e20e8e1-5de1-410c-b848-a9408df85e6c",
+          "applicationId": "BO-2026-2DE91ADE77",
+          "assessmentStatus": "ASSESSED",
+          "riskScore": 55,
+          "riskCategory": "moderate",
+          "assessmentTimestamp": "2026-11-03T19:05:35.604Z",
+          "confidenceScore": 13,
+          "reviewerId": "94a1e820-d731-4b7c-bc59-f6283a805b9d"
+        },
+        {
+          "id": "214bf993-3d36-4336-95d3-50e6dcbc9afd",
+          "applicationId": "BO-2026-2DE91ADE77",
+          "assessmentStatus": "ASSESSED",
+          "riskScore": 55,
+          "riskCategory": "moderate",
+          "assessmentTimestamp": "2026-11-03T19:05:42.043Z",
+          "confidenceScore": 13,
+          "reviewerId": "94a1e820-d731-4b7c-bc59-f6283a805b9d"
+        },
+        {
+          "id": "805c3bd3-43d4-4999-868f-3a6dd874c1d9",
+          "applicationId": "BO-2026-2DE91ADE77",
+          "assessmentStatus": "INSUFFICIENT_DATA",
+          "riskScore": null,
+          "riskCategory": null,
+          "assessmentTimestamp": "2026-11-04T05:11:49.333Z",
+          "confidenceScore": 0,
+          "reviewerId": "94a1e820-d731-4b7c-bc59-f6283a805b9d"
+        },
+        {
+          "id": "e5073bdc-6111-4a91-a012-bfdaa3ff1316",
+          "applicationId": "BO-2026-2DE91ADE77",
+          "assessmentStatus": "ASSESSED",
+          "riskScore": 44,
+          "riskCategory": "moderate",
+          "assessmentTimestamp": "2026-11-04T05:11:57.440Z",
+          "confidenceScore": 14,
+          "reviewerId": "94a1e820-d731-4b7c-bc59-f6283a805b9d"
+        },
+        {
+          "id": "0a337ba9-4eb9-4abe-b869-ca91debdaae6",
+          "applicationId": "BO-2026-2DE91ADE77",
+          "assessmentStatus": "ASSESSED",
+          "riskScore": 52,
+          "riskCategory": "moderate",
+          "assessmentTimestamp": "2026-11-04T05:11:58.275Z",
+          "confidenceScore": 16,
+          "reviewerId": "94a1e820-d731-4b7c-bc59-f6283a805b9d"
+        },
+        {
+          "id": "1daa56ff-830c-4702-bbe9-46b1cd089123",
+          "applicationId": "BO-2026-2DE91ADE77",
+          "assessmentStatus": "ASSESSED",
+          "riskScore": 49,
+          "riskCategory": "moderate",
+          "assessmentTimestamp": "2026-11-04T05:11:58.366Z",
+          "confidenceScore": 14,
+          "reviewerId": "94a1e820-d731-4b7c-bc59-f6283a805b9d"
+        },
+        {
+          "id": "2c0fc8c1-f994-45ca-9b48-7902656e146a",
+          "applicationId": "BO-2026-2DE91ADE77",
+          "assessmentStatus": "ASSESSED",
+          "riskScore": 52,
+          "riskCategory": "moderate",
+          "assessmentTimestamp": "2026-11-04T05:11:59.388Z",
+          "confidenceScore": 15,
+          "reviewerId": "94a1e820-d731-4b7c-bc59-f6283a805b9d"
+        },
+        {
+          "id": "86bc3298-e167-440f-8cef-86c7db5d112c",
+          "applicationId": "BO-2026-2DE91ADE77",
+          "assessmentStatus": "ASSESSED",
+          "riskScore": 52,
+          "riskCategory": "moderate",
+          "assessmentTimestamp": "2026-11-04T05:11:59.915Z",
+          "confidenceScore": 12,
+          "reviewerId": "94a1e820-d731-4b7c-bc59-f6283a805b9d"
+        },
+        {
+          "id": "5d809550-7251-4b4f-a65d-6de11006ca3f",
+          "applicationId": "BO-2026-2DE91ADE77",
+          "assessmentStatus": "ASSESSED",
+          "riskScore": 55,
+          "riskCategory": "moderate",
+          "assessmentTimestamp": "2026-11-04T05:12:01.075Z",
+          "confidenceScore": 13,
+          "reviewerId": "94a1e820-d731-4b7c-bc59-f6283a805b9d"
+        }
+      ]
+    }
+  ],
+  "boxOfficeCalculationConfigurations": [
+    {
+      "version": "box-office-calculation-academic-v1",
+      "configuration": {
+        "version": "box-office-calculation-academic-v1",
+        "status": "illustrative_only",
+        "currency": "INR",
+        "premium": {
+          "baseRate": 0.08,
+          "riskFactor": 1.25,
+          "defaultInsuredLimitRupees": 300000000,
+          "maximumInsuredLimitRupees": 1000000000
+        },
+        "deductiblePercentage": 0.1,
+        "eligibleRevenueCategories": [
+          "theatrical_distribution",
+          "ott_streaming",
+          "satellite_television",
+          "music_audio"
+        ],
+        "approvals": {
+          "premiumMethodology": false,
+          "benchmark": false,
+          "coverageTrigger": false,
+          "qualifyingLoss": false,
+          "payoutFormula": false,
+          "revenueTreatment": false
+        }
+      },
+      "recordedAt": "2026-11-03T17:57:22.991Z"
+    }
+  ]
+}

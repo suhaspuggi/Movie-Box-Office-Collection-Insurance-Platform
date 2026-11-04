@@ -583,6 +583,7 @@ export async function handleRiskAnalysisRequest(
     tmdbService,
     financialDataService,
     loadApplication,
+    saveAssessment,
     historicalCutoffYear = getHistoricalCutoffYear(),
   },
 ) {
@@ -622,6 +623,10 @@ export async function handleRiskAnalysisRequest(
     }
     if (!loadApplication) {
       sendJson(response, 503, { error: "Application risk assessment is unavailable." });
+      return true;
+    }
+    if (!saveAssessment) {
+      sendJson(response, 503, { error: "Risk assessment persistence is unavailable." });
       return true;
     }
     const application = loadApplication(body.commercialRisk.applicationId);
@@ -665,8 +670,9 @@ export async function handleRiskAnalysisRequest(
       sendJson(response, 503, { error: "TMDB integration is not configured." });
       return true;
     }
+    let result;
     try {
-      const result = await analyzeCommercialInput(
+      result = await analyzeCommercialInput(
         body.commercialRisk,
         application,
         tmdbService,
@@ -674,7 +680,6 @@ export async function handleRiskAnalysisRequest(
         financialDataService,
         historicalCutoffYear,
       );
-      sendJson(response, 200, result);
     } catch (error) {
       const status = Number.isInteger(error?.status) ? error.status : 502;
       sendJson(response, status, {
@@ -683,7 +688,22 @@ export async function handleRiskAnalysisRequest(
             ? "TMDB rate limit reached. Try again later."
             : "Commercial risk assessment could not retrieve TMDB data.",
       });
+      return true;
     }
+    try {
+      result.savedAssessment = await saveAssessment(
+        application,
+        result,
+        request,
+      );
+    } catch (error) {
+      console.error("Commercial risk assessment could not be saved.", error);
+      sendJson(response, 500, {
+        error: "Risk assessment completed but could not be saved. Try again.",
+      });
+      return true;
+    }
+    sendJson(response, 200, result);
     return true;
   }
 

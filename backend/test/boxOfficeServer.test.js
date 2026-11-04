@@ -240,10 +240,47 @@ test("Box Office applications are authenticated, consented, owner-scoped and rev
       id: "BO-2026-LEGACY",
       ownerId: "reviewer-account",
       status: "withdrawn",
+      film: { productionBudgetRupees: 1000000 },
+      riskAssessments: [{
+        id: "RISK-INSUFFICIENT-TEST",
+        applicationId: "BO-2026-LEGACY",
+        assessmentStatus: "INSUFFICIENT_DATA",
+        riskScore: null,
+        riskCategory: null,
+        assessmentTimestamp: "2026-11-03T12:00:00.000Z",
+        confidenceScore: 0,
+        reviewerId: "reviewer-account",
+      }],
       revenueStreams: [{
         agreementReference: "LEGACY-AGREEMENT-001",
         declaredNetProducerRevenue: 1200,
       }],
+    }, {
+      id: "BO-2026-PREMIUM-TEST",
+      ownerId: "policyholder-account",
+      status: "submitted",
+      film: {
+        title: "Premium Test Film",
+        territory: "India",
+        productionBudgetRupees: 1000000000,
+      },
+      release: { theatricalDate: "2099-12-01" },
+      revenueStreams: [],
+      documents: [],
+      auditEvents: [],
+      riskAssessments: [{
+        id: "RISK-ASSESSED-TEST",
+        applicationId: "BO-2026-PREMIUM-TEST",
+        assessmentStatus: "ASSESSED",
+        riskScore: 35,
+        riskCategory: "moderate",
+        assessmentTimestamp: "2026-11-03T12:00:00.000Z",
+        confidenceScore: 80,
+        reviewerId: "reviewer-account",
+      }],
+      claims: [],
+      payment: { status: "not_configured" },
+      policy: null,
     }, {
       id: "BO-2026-ISSUED-TEST",
       ownerId: "policyholder-account",
@@ -284,6 +321,10 @@ test("Box Office applications are authenticated, consented, owner-scoped and rev
     const configResponse = await fetch(`${baseUrl}/api/box-office/config`);
     const config = await configResponse.json();
     assert.equal(config.termsVersion, boxOfficeConfig.termsVersion);
+    assert.equal(config.thresholdPercentage, 0.49);
+    assert.equal(config.budgetShareCapPercentage, 0.2);
+    assert.equal(config.basePremiumRate, 0.05);
+    assert.equal(config.riskBasedPremium.riskLoadingRates.moderate, 0.02);
     assert.equal(config.coverageTrigger, null);
     assert.equal(config.payoutFormula, null);
     assert.equal(config.paymentProviderConfigured, false);
@@ -388,6 +429,7 @@ test("Box Office applications are authenticated, consented, owner-scoped and rev
     assert.equal("passwordSalt" in customerDashboard.user, false);
     assert.deepEqual(customerDashboard.summary, {
       activePolicies: 0,
+      issuedPolicies: 0,
       applicationsInProgress: 1,
       openClaims: 0,
       pendingPayments: 0,
@@ -450,15 +492,9 @@ test("Box Office applications are authenticated, consented, owner-scoped and rev
     const reviewerLoginBody = await reviewerLogin.json();
     assert.equal(reviewerLoginBody.user.role, "reviewer");
     const reviewerCookie = reviewerLogin.headers.get("set-cookie").split(";")[0];
-    const riskAssessment = {
-      applicationId: application.id,
-      assessmentStatus: "ASSESSED",
-      riskScore: 35,
-      riskCategory: "moderate",
-      assessmentTimestamp: "2026-11-03T12:00:00.000Z",
-    };
+    const premiumApplicationId = "BO-2026-PREMIUM-TEST";
     const riskPremiumUrl =
-      `${baseUrl}/api/underwriting/box-office/applications/${application.id}/risk-premium`;
+      `${baseUrl}/api/underwriting/box-office/applications/${premiumApplicationId}/risk-premium`;
     const draftWithoutRiskAssessment = await fetch(
       `${baseUrl}/api/underwriting/box-office/applications/${application.id}/calculation-drafts`,
       {
@@ -467,34 +503,39 @@ test("Box Office applications are authenticated, consented, owner-scoped and rev
         body: JSON.stringify({
           configurationVersion: boxOfficeConfig.calculation.version,
           currency: "INR",
-          insuredLimitRupees: 1000000,
           reviewerNote: "Draft must require saved risk-based premium.",
         }),
       },
     );
     assert.equal(draftWithoutRiskAssessment.status, 409);
 
-    const riskPremiumRequest = (payload) => fetch(riskPremiumUrl, {
+    const riskPremiumRequest = (payload, applicationId = premiumApplicationId) => fetch(
+      `${baseUrl}/api/underwriting/box-office/applications/${applicationId}/risk-premium`,
+      {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: reviewerCookie },
       body: JSON.stringify(payload),
-    });
-    const insufficientPremium = await riskPremiumRequest({
-      insuredLimitRupees: 100000000,
-      riskAssessment: {
-        ...riskAssessment,
-        assessmentStatus: "INSUFFICIENT_DATA",
-        riskScore: null,
-        riskCategory: null,
       },
-    });
-    const insufficientPremiumResult = (await insufficientPremium.json()).premiumCalculation;
-    assert.equal(insufficientPremium.status, 200);
-    assert.equal(insufficientPremiumResult.status, "insufficient_data");
-    assert.equal(insufficientPremiumResult.calculatedPremiumRupees, null);
-    assert.match(insufficientPremiumResult.message, /usable risk evidence is required/i);
+    );
+    const customerPremiumAttempt = await fetch(
+      `${baseUrl}/api/underwriting/box-office/applications/${premiumApplicationId}/risk-premium`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: customer.cookie },
+        body: JSON.stringify({}),
+      },
+    );
+    assert.equal(customerPremiumAttempt.status, 403);
+    const missingAssessment = await riskPremiumRequest({}, application.id);
+    assert.equal(missingAssessment.status, 409);
+    assert.match((await missingAssessment.json()).error, /risk assessment/i);
+
+    const insufficientPremium = await riskPremiumRequest({}, "BO-2026-LEGACY");
+    assert.equal(insufficientPremium.status, 409);
+    assert.match((await insufficientPremium.json()).error, /usable risk evidence is required/i);
+
     const applicationAfterInsufficientPremium = await fetch(
-      `${baseUrl}/api/reviewer/box-office/applications/${application.id}`,
+      `${baseUrl}/api/reviewer/box-office/applications/BO-2026-LEGACY`,
       { headers: { Cookie: reviewerCookie } },
     );
     assert.equal(
@@ -502,55 +543,146 @@ test("Box Office applications are authenticated, consented, owner-scoped and rev
       undefined,
     );
 
-    const nullScorePremium = await riskPremiumRequest({
+    const clientAssessmentOverride = await riskPremiumRequest({
       insuredLimitRupees: 100000000,
-      riskAssessment: { ...riskAssessment, riskScore: null, riskCategory: null },
+      riskAssessment: {
+        assessmentStatus: "ASSESSED",
+        riskScore: 1,
+        riskCategory: "low",
+      },
     });
-    assert.equal(nullScorePremium.status, 200);
-    assert.equal((await nullScorePremium.json()).premiumCalculation.status, "insufficient_data");
+    assert.equal(clientAssessmentOverride.status, 422);
 
-    for (const insuredLimitRupees of [undefined, 0, 1000000001]) {
-      const invalidPremium = await riskPremiumRequest({
-        ...(insuredLimitRupees === undefined ? {} : { insuredLimitRupees }),
-        riskAssessment,
-      });
+    for (const clientFinancialValue of [
+      { insuredLimitRupees: 300000000 },
+      { approvedProductionBudgetRupees: 1000000000 },
+      { baseRate: 0.01 },
+      { riskLoadingRate: 0.9 },
+    ]) {
+      const invalidPremium = await riskPremiumRequest(clientFinancialValue);
       assert.equal(invalidPremium.status, 422);
     }
 
-    const savedPremiumResponse = await riskPremiumRequest({
-      insuredLimitRupees: 100000000,
-      riskAssessment,
-    });
+    const savedPremiumResponse = await riskPremiumRequest({});
     const { premiumCalculation } = await savedPremiumResponse.json();
     assert.equal(savedPremiumResponse.status, 201);
-    assert.equal(premiumCalculation.calculatedPremiumRupees, 10000000);
-    assert.equal(premiumCalculation.inputs.riskMultiplier, 1.25);
+    assert.equal(premiumCalculation.approvedProductionBudgetRupees, 1000000000);
+    assert.equal(premiumCalculation.revenueThresholdRupees, 490000000);
+    assert.equal(premiumCalculation.insuredLimitRupees, 200000000);
+    assert.equal(premiumCalculation.basePremiumRupees, 50000000);
+    assert.equal(premiumCalculation.riskLoadingRate, 0.02);
+    assert.equal(premiumCalculation.riskLoadingPremiumRupees, 20000000);
+    assert.equal(premiumCalculation.totalPremiumRupees, 70000000);
     assert.equal(premiumCalculation.currency, "INR");
-    assert.equal(premiumCalculation.riskAssessment.assessmentTimestamp, riskAssessment.assessmentTimestamp);
+    assert.equal(premiumCalculation.applicationId, premiumApplicationId);
+    assert.equal(premiumCalculation.riskAssessment.assessmentTimestamp, "2026-11-03T12:00:00.000Z");
+    assert.equal(premiumCalculation.riskAssessment.id, "RISK-ASSESSED-TEST");
+    assert.equal(premiumCalculation.riskAssessment.reviewerId, "reviewer-account");
+    assert.equal(premiumCalculation.reviewerId, reviewerLoginBody.user.id);
     assert.ok(premiumCalculation.configurationSnapshot);
     assert.match(premiumCalculation.calculatedAt, /^\d{4}-\d{2}-\d{2}T/);
+    assert.equal(premiumCalculation.calculationBreakdown.result, 70000000);
 
-    const repeatPremiumResponse = await riskPremiumRequest({
-      insuredLimitRupees: 100000000,
-      riskAssessment,
-    });
-    const repeatPremium = (await repeatPremiumResponse.json()).premiumCalculation;
-    assert.equal(repeatPremiumResponse.status, 201);
-    assert.equal(repeatPremium.calculatedPremiumRupees, premiumCalculation.calculatedPremiumRupees);
+    const repeatPremiumResponse = await riskPremiumRequest({});
+    const repeatPremiumResult = await repeatPremiumResponse.json();
+    assert.equal(repeatPremiumResponse.status, 200);
+    assert.equal(repeatPremiumResult.reused, true);
+    assert.equal(repeatPremiumResult.premiumCalculation.id, premiumCalculation.id);
+
+    const secondCalculation = await riskPremiumRequest({});
+    assert.equal(secondCalculation.status, 200);
     const savedReviewerApplication = await fetch(
-      `${baseUrl}/api/reviewer/box-office/applications/${application.id}`,
+      `${baseUrl}/api/reviewer/box-office/applications/${premiumApplicationId}`,
       { headers: { Cookie: reviewerCookie } },
     );
     const persistedPremiumApplication = (await savedReviewerApplication.json()).application;
-    assert.equal(persistedPremiumApplication.riskBasedPremiumCalculations.length, 2);
-    assert.equal(persistedPremiumApplication.film.title, application.film.title);
-    assert.equal(persistedPremiumApplication.applicant.email, application.applicant.email);
+    assert.equal(persistedPremiumApplication.riskBasedPremiumCalculations.length, 1);
+    assert.equal(persistedPremiumApplication.film.title, "Premium Test Film");
     assert.equal(persistedPremiumApplication.payment.status, "not_configured");
     assert.equal(persistedPremiumApplication.policy, null);
+    assert.ok(
+      persistedPremiumApplication.riskBasedPremiumCalculations.every(
+        ({ applicationId, reviewerId, riskAssessment }) =>
+          applicationId === premiumApplicationId &&
+          reviewerId === reviewerLoginBody.user.id &&
+          riskAssessment.id === "RISK-ASSESSED-TEST",
+      ),
+    );
     assert.ok(
       persistedPremiumApplication.auditEvents.some(
         ({ type }) => type === "risk_based_illustrative_premium_calculated",
       ),
+    );
+
+    const clientPremiumApproval = await fetch(
+      `${baseUrl}/api/reviewer/box-office/applications/${premiumApplicationId}/decision`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: reviewerCookie,
+        },
+        body: JSON.stringify({
+          decision: "approved",
+          reason: "Test that client financial overrides are rejected.",
+          totalPremiumRupees: 1,
+        }),
+      },
+    );
+    assert.equal(clientPremiumApproval.status, 422);
+
+    const policyApprovalResponse = await fetch(
+      `${baseUrl}/api/reviewer/box-office/applications/${premiumApplicationId}/decision`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: reviewerCookie,
+        },
+        body: JSON.stringify({
+          decision: "approved",
+          reason: "Risk assessment and financial breakdown reviewed.",
+        }),
+      },
+    );
+    const policyApproval = await policyApprovalResponse.json();
+    assert.equal(policyApprovalResponse.status, 200);
+    assert.equal(policyApproval.policyIssued, true);
+    assert.equal(policyApproval.paymentProcessed, false);
+    assert.equal(policyApproval.application.status, "policy_issued");
+    assert.equal(policyApproval.application.approvedProductionBudgetRupees, 1000000000);
+    assert.equal(policyApproval.application.policy.status, "issued");
+    assert.equal(policyApproval.application.policy.activeAt, null);
+    assert.equal(
+      policyApproval.application.policy.financialSnapshot.totalPremiumRupees,
+      70000000,
+    );
+    assert.equal(
+      policyApproval.application.policy.financialSnapshot.configurationVersion,
+      premiumCalculation.configurationVersion,
+    );
+    assert.equal(
+      policyApproval.application.policy.snapshot.financial.basePremiumRupees,
+      50000000,
+    );
+    assert.equal(
+      policyApproval.application.policy.movieReleaseDate,
+      "2099-12-01",
+    );
+    assert.ok(Array.isArray(policyApproval.application.policy.policyTerms.terms));
+    assert.ok(Array.isArray(policyApproval.application.policy.policyTerms.exclusions));
+    assert.equal(
+      policyApproval.application.policy.billingRules.installments,
+      "not_configured",
+    );
+    assert.ok(
+      policyApproval.application.auditEvents.some(
+        ({ type }) => type === "policy_issued",
+      ),
+    );
+    assert.equal(
+      policyApproval.application.reviewOutcome.reviewerId,
+      reviewerLoginBody.user.id,
     );
 
     const reviewerSession = await fetch(`${baseUrl}/api/auth/me`, {
@@ -610,10 +742,11 @@ test("Box Office applications are authenticated, consented, owner-scoped and rev
       headers: { Cookie: policyholderCookie },
     });
     const policyholderDashboard = await policyholderDashboardResponse.json();
-    assert.equal(policyholderDashboard.summary.activePolicies, 1);
+    assert.equal(policyholderDashboard.summary.activePolicies, 0);
+    assert.equal(policyholderDashboard.summary.issuedPolicies, 2);
     assert.deepEqual(
-      policyholderDashboard.policies.map(({ policyNumber }) => policyNumber),
-      ["POL-TEST-001"],
+      policyholderDashboard.policies.map(({ policyNumber }) => policyNumber).sort(),
+      ["POL-TEST-001", policyApproval.application.policy.policyNumber].sort(),
     );
     assert.equal(policyholderDashboard.applications.some(({ id }) => id === application.id), false);
 
@@ -784,13 +917,12 @@ test("Box Office applications are authenticated, consented, owner-scoped and rev
     const draftInputs = {
       configurationVersion: archivedCalculation.version,
       currency: "INR",
-      insuredLimitRupees: 1000000,
       benchmarkRupees: 9000000,
       eligibleLossRupees: 250000,
       reviewerNote: "Save a versioned academic calculation for discussion.",
     };
     const invalidCurrencyDraft = await fetch(
-      `${baseUrl}/api/underwriting/box-office/applications/${application.id}/calculation-drafts`,
+      `${baseUrl}/api/underwriting/box-office/applications/${premiumApplicationId}/calculation-drafts`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json", Cookie: reviewerCookie },
@@ -799,7 +931,7 @@ test("Box Office applications are authenticated, consented, owner-scoped and rev
     );
     assert.equal(invalidCurrencyDraft.status, 422);
     const invalidRateDraft = await fetch(
-      `${baseUrl}/api/underwriting/box-office/applications/${application.id}/calculation-drafts`,
+      `${baseUrl}/api/underwriting/box-office/applications/${premiumApplicationId}/calculation-drafts`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json", Cookie: reviewerCookie },
@@ -808,7 +940,7 @@ test("Box Office applications are authenticated, consented, owner-scoped and rev
     );
     assert.equal(invalidRateDraft.status, 422);
     const invalidVersionDraft = await fetch(
-      `${baseUrl}/api/underwriting/box-office/applications/${application.id}/calculation-drafts`,
+      `${baseUrl}/api/underwriting/box-office/applications/${premiumApplicationId}/calculation-drafts`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json", Cookie: reviewerCookie },
@@ -817,7 +949,7 @@ test("Box Office applications are authenticated, consented, owner-scoped and rev
     );
     assert.equal(invalidVersionDraft.status, 422);
     const draftResponse = await fetch(
-      `${baseUrl}/api/underwriting/box-office/applications/${application.id}/calculation-drafts`,
+      `${baseUrl}/api/underwriting/box-office/applications/${premiumApplicationId}/calculation-drafts`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json", Cookie: reviewerCookie },
@@ -827,25 +959,25 @@ test("Box Office applications are authenticated, consented, owner-scoped and rev
     const { calculationDraft } = await draftResponse.json();
     assert.equal(draftResponse.status, 201);
     assert.equal(calculationDraft.configurationVersion, archivedCalculation.version);
-    assert.equal(calculationDraft.premiumEstimate.estimatedPremiumRupees, 100000);
+    assert.equal(calculationDraft.premiumEstimate.estimatedPremiumRupees, 70000000);
     assert.equal(calculationDraft.premiumEstimate.riskAssessment.riskCategory, "moderate");
-    assert.equal(calculationDraft.premiumEstimate.ratingInputs.riskMultiplier, 1.25);
+    assert.equal(calculationDraft.premiumEstimate.ratingInputs.riskLoadingRate, 0.02);
     assert.ok(calculationDraft.riskPremiumConfigurationSnapshot);
     assert.equal(calculationDraft.premiumEstimate.ratingInputs.currency, "INR");
-    assert.equal(calculationDraft.revenueCalculation.verifiedEligibleRevenueRupees, 5000000);
+    assert.equal(calculationDraft.revenueCalculation.verifiedEligibleRevenueRupees, 0);
     assert.equal(calculationDraft.shortfallCalculation.status, "not_configured");
     assert.equal(calculationDraft.lossCalculation.candidateEligibleLossRupees, 250000);
     assert.equal(calculationDraft.lossCalculation.approvedPayoutRupees, null);
     assert.equal(calculationDraft.decision.status, "illustrative_draft");
-    const ownerApplicationDetail = await fetch(
-      `${baseUrl}/api/box-office/applications/${application.id}`,
-      { headers: { Cookie: customer.cookie } },
+    const reviewerPremiumApplicationDetail = await fetch(
+      `${baseUrl}/api/reviewer/box-office/applications/${premiumApplicationId}`,
+      { headers: { Cookie: reviewerCookie } },
     );
-    const ownedApplication = (await ownerApplicationDetail.json()).application;
-    assert.equal(ownerApplicationDetail.status, 200);
-    assert.equal(ownedApplication.calculationDrafts.length, 1);
-    assert.equal(ownedApplication.calculationDrafts[0].id, calculationDraft.id);
-    assert.equal(ownedApplication.reviewDecisions.at(-1).decision, "illustrative_calculation_draft_created");
+    const reviewedApplication = (await reviewerPremiumApplicationDetail.json()).application;
+    assert.equal(reviewerPremiumApplicationDetail.status, 200);
+    assert.equal(reviewedApplication.calculationDrafts.length, 1);
+    assert.equal(reviewedApplication.calculationDrafts[0].id, calculationDraft.id);
+    assert.equal(reviewedApplication.reviewDecisions.at(-1).decision, "illustrative_calculation_draft_created");
 
     const requestMoreInformation = await fetch(
       `${baseUrl}/api/underwriting/box-office/applications/${application.id}`,
@@ -1222,15 +1354,21 @@ test("Box Office applications are authenticated, consented, owner-scoped and rev
       },
     );
     const approvedApplication = await approvalResponse.json();
-    assert.equal(approvalResponse.status, 200);
-    assert.equal(approvedApplication.application.policy, null);
-    assert.equal(approvedApplication.application.payment.status, "not_configured");
-    assert.equal(approvedApplication.application.reviewDecisions.length >= 3, true);
-    assert.equal(
-      approvedApplication.application.reviewOutcome.reviewerId,
-      "reviewer-account",
+    assert.equal(approvalResponse.status, 409);
+    assert.match(approvedApplication.error, /saved risk assessment/i);
+    const applicationAfterBlockedApproval = await fetch(
+      `${baseUrl}/api/box-office/applications/${secondCustomerApplication.id}`,
+      { headers: { Cookie: secondCustomer.cookie } },
     );
-    assert.ok(Date.parse(approvedApplication.application.reviewOutcome.occurredAt));
+    const blockedApprovalRecord = (
+      await applicationAfterBlockedApproval.json()
+    ).application;
+    assert.equal(blockedApprovalRecord.policy, null);
+    assert.equal(blockedApprovalRecord.reviewOutcome.decision, "needs_clarification");
+    /*
+     * The customer response resolves the outstanding request, but cannot substitute
+     * for the required saved risk assessment and premium calculation.
+     */
     const responseAfterApproval = await fetch(
       `${baseUrl}/api/box-office/applications/${secondCustomerApplication.id}/responses`,
       {
@@ -1255,7 +1393,7 @@ test("Box Office applications are authenticated, consented, owner-scoped and rev
     );
     const approvedCustomerView = (await customerViewAfterApproval.json()).application;
     assert.equal(approvedCustomerView.customerResponses.length, 1);
-    assert.equal(approvedCustomerView.reviewDecisions.at(-1).decision, "approved");
+    assert.equal(approvedCustomerView.reviewDecisions.at(-1).decision, "needs_clarification");
     const approvalWithoutResponseResult = await fetch(
       `${baseUrl}/api/box-office/applications`,
       {
@@ -1291,7 +1429,7 @@ test("Box Office applications are authenticated, consented, owner-scoped and rev
           body: JSON.stringify(decision),
         },
       );
-      assert.equal(decisionResponse.status, 200);
+      assert.equal(decisionResponse.status, decision.decision === "approved" ? 409 : 200);
     }
     const responseToSupersededClarification = await fetch(
       `${baseUrl}/api/box-office/applications/${approvalWithoutResponseApplication.id}/responses`,
@@ -1302,11 +1440,11 @@ test("Box Office applications are authenticated, consented, owner-scoped and rev
           Cookie: secondCustomer.cookie,
         },
         body: JSON.stringify({
-          message: "This clarification was superseded by the approval.",
+          message: "We are providing the requested release confirmation.",
         }),
       },
     );
-    assert.equal(responseToSupersededClarification.status, 409);
+    assert.equal(responseToSupersededClarification.status, 201);
     const supersededResponseApplication = (
       await (
         await fetch(
@@ -1315,8 +1453,8 @@ test("Box Office applications are authenticated, consented, owner-scoped and rev
         )
       ).json()
     ).application;
-    assert.equal((supersededResponseApplication.customerResponses ?? []).length, 0);
-    assert.equal(supersededResponseApplication.reviewDecisions.length, 2);
+    assert.equal((supersededResponseApplication.customerResponses ?? []).length, 1);
+    assert.equal(supersededResponseApplication.reviewDecisions.length, 1);
     const closedReviewerQueue = await fetch(
       `${baseUrl}/api/reviewer/box-office/applications`,
       { headers: { Cookie: reviewerCookie } },
@@ -1325,7 +1463,7 @@ test("Box Office applications are authenticated, consented, owner-scoped and rev
       (await closedReviewerQueue.json()).applications.some(
         ({ id }) => id === secondCustomerApplication.id,
       ),
-      false,
+      true,
     );
     const rejectedApplicationResponse = await fetch(
       `${baseUrl}/api/box-office/applications`,
@@ -1370,7 +1508,7 @@ test("Box Office applications are authenticated, consented, owner-scoped and rev
     });
     assert.equal((await ownedList.json()).applications.length, 1);
     const persisted = JSON.parse(await readFile(dataFile, "utf8"));
-    assert.equal(persisted.boxOfficeApplications.length, 6);
+    assert.equal(persisted.boxOfficeApplications.length, 7);
     assert.equal(
       persisted.users.find(({ email }) => email === secondCustomer.user.email).role,
       undefined,
@@ -1383,9 +1521,29 @@ test("Box Office applications are authenticated, consented, owner-scoped and rev
     assert.equal(persistedApplication.consent.acceptedAt, application.consent.acceptedAt);
     assert.equal(persistedApplication.policy, null);
     assert.equal(persistedApplication.status, "withdrawn");
-    assert.equal(persistedApplication.calculationDrafts.length, 1);
+    assert.equal(persistedApplication.calculationDrafts.length, 0);
+    const persistedDraftApplication = persisted.boxOfficeApplications.find(
+      ({ id }) => id === premiumApplicationId,
+    );
+    assert.equal(persistedDraftApplication.calculationDrafts.length, 1);
+    assert.equal(persistedDraftApplication.riskBasedPremiumCalculations.length, 1);
+    assert.ok(
+      persistedDraftApplication.riskBasedPremiumCalculations.every(
+        ({ applicationId, reviewerId, riskAssessment }) =>
+          applicationId === premiumApplicationId &&
+          reviewerId === reviewerLoginBody.user.id &&
+          riskAssessment.id === "RISK-ASSESSED-TEST",
+      ),
+    );
+    assert.ok(
+      persistedDraftApplication.auditEvents.some(
+        ({ type, actorId }) =>
+          type === "risk_based_illustrative_premium_calculated" &&
+          actorId === reviewerLoginBody.user.id,
+      ),
+    );
     assert.equal(
-      persistedApplication.calculationDrafts[0].configurationSnapshot.version,
+      persistedDraftApplication.calculationDrafts[0].configurationSnapshot.version,
       archivedCalculation.version,
     );
     assert.equal(persistedApplication.reviewDecisions.length >= 3, true);

@@ -1255,11 +1255,13 @@ function LegacyBoxOfficeDetail({
             <p>
               CineShield Box Office is a separate academic prototype, not
               commercially available or approved insurance. No coverage
-              trigger, payout formula, threshold, maximum payout, measurement
-              period, eligibility, collection definition, pricing or exclusions
-              are configured. These require insurer, actuarial, legal,
-              regulatory and distribution review. No policy or claim can be
-              issued through this page.
+              trigger, payout formula, maximum payout, measurement period,
+              eligibility, collection definition or approved exclusions are
+              configured. The threshold, insured limit and premium rates are
+              illustrative business rules only. These require insurer,
+              actuarial, legal, regulatory and distribution review. An
+              approval may create an inactive academic policy record, not
+              insurance coverage.
             </p>
           </DetailSection>
         </div>
@@ -3714,6 +3716,13 @@ function BoxOfficeApplicationDetailPage({ onNotice, onChooseProduct, menuOpen, s
   const latestReviewerDecision = application
     ? getLatestBoxOfficeReviewerDecision(application)
     : null;
+  const policyFinancial =
+    application?.policy?.financialSnapshot ??
+    application?.policy?.snapshot?.financial ??
+    application?.riskBasedPremiumCalculations?.at(-1) ??
+    null;
+  const policyMoney = (amount) =>
+    Number.isFinite(amount) ? formatINR(amount) : "Not recorded";
 
   return (
     <PageFrame onNotice={onNotice} onChooseProduct={onChooseProduct} menuOpen={menuOpen} setMenuOpen={setMenuOpen}>
@@ -3731,7 +3740,9 @@ function BoxOfficeApplicationDetailPage({ onNotice, onChooseProduct, menuOpen, s
             {location.state?.submittedNow && <p className="form-notice" role="status">The backend saved your application successfully.</p>}
             <section className={`application-status-card${clarificationOutstanding ? " clarification-required" : ""}`} aria-label="Application status">
               <span className="quote-status">{boxOfficeApplicationStatusLabel(customerStatus)}</span>
-              <p>This application is for academic review only. It is not a policy or offer of cover.</p>
+              <p>{application.policy
+                ? `Policy ${application.policy.policyNumber ?? application.policy.id} was issued ${application.policy.issuedAt ? `on ${new Date(application.policy.issuedAt).toLocaleDateString()}` : "on an unrecorded date"}; it is not active and does not provide real insurance coverage.`
+                : "This application remains subject to reviewer decision. Submission is not a policy or offer of cover."}</p>
             </section>
             {latestReviewerDecision && <p className="portal-review-request">Latest reviewer decision: {boxOfficeApplicationStatusLabel(latestReviewerDecision.decision)} · {latestReviewerDecision.reason} · {new Date(latestReviewerDecision.occurredAt).toLocaleString()}</p>}
             {!application.reviewOutcome && application.underwriting?.reviewerNotes?.length > 0 && <p className="portal-review-request">Latest reviewer note: {application.underwriting.reviewerNotes.at(-1).note}</p>}
@@ -3742,6 +3753,33 @@ function BoxOfficeApplicationDetailPage({ onNotice, onChooseProduct, menuOpen, s
               <div><dt>Proposed release</dt><dd>{application.release.theatricalDate}</dd></div>
               <div><dt>Production budget</dt><dd>{formatINR(application.film.productionBudgetRupees)}</dd></div>
             </dl>
+            {policyFinancial && (
+              <section className="portal-record-card" aria-label="Premium calculation and policy snapshot">
+                <h2>{application.policy ? "Issued policy financial snapshot" : "Latest premium calculation"}</h2>
+                <dl className="portal-details">
+                  <div><dt>{application.policy ? "Approved production budget" : "Production budget from application"}</dt><dd>{policyMoney(policyFinancial.approvedProductionBudgetRupees)}</dd></div>
+                  <div><dt>Revenue threshold</dt><dd>{policyMoney(policyFinancial.revenueThresholdRupees)}</dd></div>
+                  <div><dt>Insured limit</dt><dd>{policyMoney(policyFinancial.insuredLimitRupees)}</dd></div>
+                  <div><dt>Base premium</dt><dd>{policyMoney(policyFinancial.basePremiumRupees)} at {Number.isFinite(policyFinancial.basePremiumRate) ? `${(policyFinancial.basePremiumRate * 100).toFixed(2)}%` : "rate unavailable"}</dd></div>
+                  <div><dt>Risk loading</dt><dd>{policyMoney(policyFinancial.riskLoadingPremiumRupees)} at {Number.isFinite(policyFinancial.riskLoadingRate) ? `${(policyFinancial.riskLoadingRate * 100).toFixed(2)}%` : "rate unavailable"}</dd></div>
+                  <div><dt>Total premium</dt><dd>{policyMoney(policyFinancial.totalPremiumRupees ?? policyFinancial.calculatedPremiumRupees)}</dd></div>
+                  <div><dt>Currency</dt><dd>{application.policy?.currency ?? policyFinancial.currency ?? "INR"}</dd></div>
+                  <div><dt>Movie release date</dt><dd>{application.policy?.movieReleaseDate ?? application.release.theatricalDate}</dd></div>
+                </dl>
+                {application.policy && (
+                  <>
+                    <p>Policy status: <strong>{boxOfficeApplicationStatusLabel(application.policy.status)}</strong> · issued {new Date(application.policy.issuedAt).toLocaleDateString()}</p>
+                    <p>Accepted revenue streams: {(application.policy.acceptedRevenueStreams ?? application.policy.snapshot?.acceptedRevenueStreams ?? []).map((stream) => String(stream.category ?? "Other").replaceAll("_", " ")).join(", ") || "None recorded"}.</p>
+                    <details>
+                      <summary>Policy terms and exclusions</summary>
+                      {(application.policy.policyTerms?.terms ?? application.policy.snapshot?.policyTerms?.terms ?? []).map((term) => <p key={term.heading}><strong>{term.heading}:</strong> {term.text}</p>)}
+                      {(application.policy.policyTerms?.exclusions ?? application.policy.snapshot?.policyTerms?.exclusions ?? []).map((term) => <p key={term.heading}><strong>Exclusions — {term.heading}:</strong> {term.text}</p>)}
+                      <p>Billing status: {application.policy.billingRules?.status ?? application.policy.snapshot?.billingRules?.status ?? application.payment?.status ?? "not configured"}.</p>
+                    </details>
+                  </>
+                )}
+              </section>
+            )}
             {clarificationOutstanding && (
               <section className="clarification-response-panel">
                 <p className="section-eyebrow">ACTION REQUIRED</p>
@@ -3807,7 +3845,7 @@ function BoxOfficeApplicationDetailPage({ onNotice, onChooseProduct, menuOpen, s
                 {application.calculationDrafts.map((draft) => (
                   <section className="application-summary" key={draft.id}>
                     <p><strong>Draft only · {new Date(draft.createdAt).toLocaleString()}</strong> · configuration {draft.configurationVersion} · reviewer {draft.decision.reviewerId}</p>
-                    <p>Premium formula: insured limit × base rate × risk multiplier = {formatINR(draft.premiumEstimate.ratingInputs.insuredLimitRupees)} × {draft.premiumEstimate.ratingInputs.baseRate} × {draft.premiumEstimate.ratingInputs.riskMultiplier ?? draft.premiumEstimate.ratingInputs.riskFactor} = <strong>{formatINR(draft.premiumEstimate.estimatedPremiumRupees)}</strong>.</p>
+                    <p>Premium breakdown: budget {formatINR(draft.premiumEstimate.approvedProductionBudgetRupees)} · threshold {formatINR(draft.premiumEstimate.revenueThresholdRupees)} · insured limit {formatINR(draft.premiumEstimate.insuredLimitRupees)} · base premium {formatINR(draft.premiumEstimate.basePremiumRupees)} · risk loading {formatINR(draft.premiumEstimate.riskLoadingPremiumRupees)} · total {formatINR(draft.premiumEstimate.totalPremiumRupees)}.</p>
                     {draft.premiumEstimate.riskAssessment && <p>Existing risk assessment: {draft.premiumEstimate.riskAssessment.riskCategory} · {draft.premiumEstimate.riskAssessment.riskScore}/100 · assessed {new Date(draft.premiumEstimate.riskAssessment.assessmentTimestamp).toLocaleString()}.</p>}
                     <p>Currency: {draft.currency}. Configuration status: {draft.premiumEstimate.configurationStatus}. Deductible assumption: {(draft.inputs.deductiblePercentage * 100).toFixed(2)}%.</p>
                     <p>Verified eligible revenue: {draft.revenueCalculation.includedReceipts.length > 0 ? formatINR(draft.revenueCalculation.verifiedEligibleRevenueRupees) : "not established"}; excluded revenue entries: {draft.revenueCalculation.excludedReceipts.length}.</p>
@@ -4031,6 +4069,7 @@ function CustomerDashboardPage({ onNotice, onChooseProduct, menuOpen, setMenuOpe
             <section className="portal-summary-grid" aria-label="Account overview">
               {[
                 ["Active policies", dashboard.summary.activePolicies],
+                ["Issued policies", dashboard.summary.issuedPolicies ?? 0],
                 ["Applications in progress", dashboard.summary.applicationsInProgress],
                 ["Open claims", dashboard.summary.openClaims],
                 ["Pending payments", dashboard.summary.pendingPayments],
@@ -4085,13 +4124,23 @@ function CustomerDashboardPage({ onNotice, onChooseProduct, menuOpen, setMenuOpe
                 ? "Some revenue verified by reviewer"
                 : verificationStatuses.length ? "Awaiting reviewer verification" : "Not provided";
               const reviewerRequests = application.documents.filter((document) => document.status === "more_information_required");
+              const premium =
+                application.policy?.financialSnapshot ??
+                application.riskBasedPremiumCalculations?.at(-1);
               return (
                 <article className="portal-record-card" key={application.id}>
                   <div className="portal-record-top"><p className="section-eyebrow">{application.id}</p><span className="quote-status">{statusLabel(customerStatus)}</span></div>
                   <h3>{application.film.title}</h3>
                   <p>{application.applicant.company} · submitted {date(application.createdAt)}</p>
+                  <p>Movie release date: {application.release?.theatricalDate ?? "Not provided"}</p>
                   <p>Revenue verification: {verification}</p>
                   {latestReviewerDecision && <p className="portal-review-request">Latest reviewer decision: {statusLabel(latestReviewerDecision.decision)} · {latestReviewerDecision.reason}</p>}
+                  {premium && <dl className="portal-details">
+                    <div><dt>{application.policy ? "Approved production budget" : "Production budget from application"}</dt><dd>{money(premium.approvedProductionBudgetRupees)}</dd></div>
+                    <div><dt>Revenue threshold</dt><dd>{money(premium.revenueThresholdRupees)}</dd></div>
+                    <div><dt>Insured limit</dt><dd>{money(premium.insuredLimitRupees)}</dd></div>
+                    <div><dt>Total premium</dt><dd>{money(premium.totalPremiumRupees ?? premium.calculatedPremiumRupees)}</dd></div>
+                  </dl>}
                   {!application.reviewOutcome && application.underwriting?.reviewerNotes?.length > 0 && <p className="portal-review-request">Reviewer note: {application.underwriting.reviewerNotes.at(-1).note}</p>}
                   {clarificationOutstanding && <p className="portal-review-request">The reviewer has requested additional information.</p>}
                   {reviewerRequests.map((document) => <p className="portal-review-request" key={document.id}>{document.label}: {document.reviewerNote || "Additional information requested."}</p>)}
@@ -4115,22 +4164,47 @@ function CustomerDashboardPage({ onNotice, onChooseProduct, menuOpen, setMenuOpe
         )}
         {!loading && !error && dashboard && section === "policies" && (
           <section className="portal-record-list">
-            {dashboard.policies.length ? dashboard.policies.map((policy) => (
-              <article className="portal-record-card" key={`${policy.product}-${policy.policyNumber}`}>
+            {dashboard.policies.length ? dashboard.policies.map((policy) => {
+              const financial = policy.financialSnapshot ?? policy.snapshot?.financial;
+              const terms = policy.policyTerms ?? policy.snapshot?.policyTerms;
+              const billingRules = policy.billingRules ?? policy.snapshot?.billingRules;
+              const billing = policy.billing ?? policy.payment ?? null;
+              const acceptedStreams =
+                policy.acceptedRevenueStreams ??
+                policy.snapshot?.acceptedRevenueStreams ??
+                [];
+              return <article className="portal-record-card" key={`${policy.product}-${policy.policyNumber}`}>
                 <div className="portal-record-top"><p className="section-eyebrow">{policy.product} · {policy.policyNumber}</p><span className="quote-status">{statusLabel(policy.status)}</span></div>
                 <h2>{policy.projectName}</h2>
                 <dl className="portal-details">
-                  <div><dt>Coverage limit</dt><dd>{money(policy.coverageLimitRupees ?? policy.insuredLimitRupees)}</dd></div>
-                  <div><dt>Premium</dt><dd>{money(policy.premiumRupees ?? policy.premiumAmountRupees)}</dd></div>
-                  <div><dt>Policy period</dt><dd>{date(policy.startDate)} – {date(policy.endDate)}</dd></div>
+                  <div><dt>Policy status</dt><dd>{statusLabel(policy.status)}</dd></div>
+                  <div><dt>Approved production budget</dt><dd>{money(financial?.approvedProductionBudgetRupees ?? policy.approvedProductionBudgetRupees)}</dd></div>
+                  <div><dt>Revenue threshold</dt><dd>{money(financial?.revenueThresholdRupees ?? policy.revenueThresholdRupees)}</dd></div>
+                  <div><dt>Insured limit</dt><dd>{money(financial?.insuredLimitRupees ?? policy.insuredLimitRupees ?? policy.coverageLimitRupees)}</dd></div>
+                  <div><dt>Base premium</dt><dd>{money(financial?.basePremiumRupees)} at {Number.isFinite(financial?.basePremiumRate) ? `${(financial.basePremiumRate * 100).toFixed(2)}%` : "rate unavailable"}</dd></div>
+                  <div><dt>Risk loading</dt><dd>{money(financial?.riskLoadingPremiumRupees)} at {Number.isFinite(financial?.riskLoadingRate) ? `${(financial.riskLoadingRate * 100).toFixed(2)}%` : "rate unavailable"}</dd></div>
+                  <div><dt>Total premium</dt><dd>{money(financial?.totalPremiumRupees ?? policy.premiumRupees ?? policy.premiumAmountRupees)}</dd></div>
+                  <div><dt>Movie release date</dt><dd>{date(policy.movieReleaseDate)}</dd></div>
+                  <div><dt>Policy issued</dt><dd>{date(policy.issuedAt)}</dd></div>
                   <div><dt>Coverage summary</dt><dd>{policy.coverageSummary || "Not provided in the policy record."}</dd></div>
                 </dl>
+                <p>Accepted revenue streams: {acceptedStreams.length
+                  ? acceptedStreams.map((stream) => stream.category.replaceAll("_", " ")).join(", ")
+                  : "None recorded"}.</p>
+                {terms && <details>
+                  <summary>Policy terms and exclusions · {terms.version}</summary>
+                  {(terms.terms ?? []).map((term) => <p key={term.heading}><strong>{term.heading}:</strong> {term.text}</p>)}
+                  {(terms.exclusions ?? []).map((term) => <p key={term.heading}><strong>Exclusions — {term.heading}:</strong> {term.text}</p>)}
+                  <p>Other terms requiring final definition: {(terms.unresolvedTerms ?? []).map(({ term }) => term).join(", ") || "None recorded"}.</p>
+                </details>}
+                <p className="field-help">This prototype policy record is issued but not active and does not provide real insurance coverage.</p>
+                {billingRules && <p>Payment status: {billing?.status ?? billingRules.status ?? "not configured"} · installments {billingRules.installments ?? "not configured"}{Number.isSafeInteger(billing?.remainingBalanceRupees) ? ` · remaining balance ${money(billing.remainingBalanceRupees)}` : ""}.</p>}
                 {policy.document?.fileName
                   ? <p>Policy document available: {policy.document.fileName}. Secure download is not configured.</p>
                   : <p className="field-help">No policy document is attached to this record.</p>}
                 {policy.applicationId && <Link className="text-link" to={`/box-office/applications/${encodeURIComponent(policy.applicationId)}`}>View policy source record →</Link>}
-              </article>
-            )) : <EmptyState title="No issued policies">Only policies explicitly recorded as issued appear here. Applications and quote requests do not create policies.</EmptyState>}
+              </article>;
+            }) : <EmptyState title="No issued policies">Only policies explicitly recorded as issued appear here. Applications and quote requests do not create policies.</EmptyState>}
           </section>
         )}
         {!loading && !error && dashboard && section === "claims" && (
@@ -4151,7 +4225,7 @@ function CustomerDashboardPage({ onNotice, onChooseProduct, menuOpen, setMenuOpe
                 <label>Evidence reference(s), one per line<textarea maxLength="2400" value={claimEvidenceReferences} onChange={(event) => setClaimEvidenceReferences(event.target.value)} /></label>
                 <button className="detail-button" type="submit" disabled={submittingClaim}>{submittingClaim ? "Submitting…" : "Submit claim for review"}</button>
               </form>
-            ) : <EmptyState title="No eligible issued policy">A claim can be submitted only against an issued policy recorded for your account. No policy issuance is available in this prototype.</EmptyState>}
+            ) : <EmptyState title="No active policy">Only active policies can be used for future claim workflows. Prototype policy records issued for academic review remain inactive and do not provide coverage.</EmptyState>}
             <h2>Claim status</h2>
             {dashboard.claims.length ? dashboard.claims.map((claim) => (
               <article className="portal-record-card" key={claim.id}>
@@ -4395,9 +4469,6 @@ function ReviewerPortalPage({ onNotice, onChooseProduct, menuOpen, setMenuOpen }
   const [riskAnalysis, setRiskAnalysis] = useState(null);
   const [riskAnalysisError, setRiskAnalysisError] = useState("");
   const [riskAnalysisLoading, setRiskAnalysisLoading] = useState(false);
-  const [riskPremiumLimit, setRiskPremiumLimit] = useState(
-    String(boxOfficeConfig.riskBasedPremium.defaultInsuredLimitRupees),
-  );
   const [riskPremiumCalculation, setRiskPremiumCalculation] = useState(null);
   const [riskPremiumError, setRiskPremiumError] = useState("");
   const [riskPremiumLoading, setRiskPremiumLoading] = useState(false);
@@ -4423,9 +4494,6 @@ function ReviewerPortalPage({ onNotice, onChooseProduct, menuOpen, setMenuOpen }
         setRiskAnalysisError("");
         setRiskPremiumCalculation(null);
         setRiskPremiumError("");
-        setRiskPremiumLimit(
-          String(boxOfficeConfig.riskBasedPremium.defaultInsuredLimitRupees),
-        );
         setTmdbSearches({});
         setConfirmedPeople({});
         setDirectorExperienceStatus("UNKNOWN");
@@ -4505,7 +4573,9 @@ function ReviewerPortalPage({ onNotice, onChooseProduct, menuOpen, setMenuOpen }
       );
       setApplication(result.application);
       setReason("");
-      await onNotice("Reviewer action recorded. No policy or payment was created.");
+      await onNotice(result.policyIssued
+        ? "Approval recorded and inactive prototype policy record issued. No coverage was activated or payment processed."
+        : "Reviewer action recorded. No policy or payment was created.");
     } catch (requestError) {
       setError(requestError);
     } finally {
@@ -4533,7 +4603,20 @@ function ReviewerPortalPage({ onNotice, onChooseProduct, menuOpen, setMenuOpen }
         method: "POST",
         body: JSON.stringify(input),
       });
-      if (riskAssessmentRequestId.current === requestId) setRiskAnalysis(result);
+      if (riskAssessmentRequestId.current === requestId) {
+        setRiskAnalysis(result);
+        if (result.savedAssessment) {
+          setApplication((current) => current && current.id === result.applicationId
+            ? {
+                ...current,
+                riskAssessments: [
+                  ...(current.riskAssessments ?? []),
+                  result.savedAssessment,
+                ],
+              }
+            : current);
+        }
+      }
     } catch (requestError) {
       if (riskAssessmentRequestId.current === requestId) {
         setRiskAnalysisError(requestError.message);
@@ -4546,7 +4629,7 @@ function ReviewerPortalPage({ onNotice, onChooseProduct, menuOpen, setMenuOpen }
   }
 
   async function calculateRiskPremium() {
-    if (!application || !riskAnalysis) return;
+    if (!application || !savedRiskAssessment) return;
     setRiskPremiumLoading(true);
     setRiskPremiumError("");
     setRiskPremiumCalculation(null);
@@ -4555,27 +4638,19 @@ function ReviewerPortalPage({ onNotice, onChooseProduct, menuOpen, setMenuOpen }
         `underwriting/box-office/applications/${encodeURIComponent(application.id)}/risk-premium`,
         {
           method: "POST",
-          body: JSON.stringify({
-            insuredLimitRupees: Number(riskPremiumLimit),
-            riskAssessment: {
-              applicationId: riskAnalysis.applicationId,
-              assessmentStatus: riskAnalysis.assessmentStatus,
-              riskScore: riskAnalysis.riskScore,
-              riskCategory: riskAnalysis.riskCategory,
-              assessmentTimestamp: riskAnalysis.assessmentTimestamp,
-            },
-          }),
+          body: JSON.stringify({}),
         },
       );
       setRiskPremiumCalculation(result.premiumCalculation);
-      if (result.premiumCalculation.status === "illustrative_only") {
-        setApplication((current) => ({
-          ...current,
-          riskBasedPremiumCalculations: [
-            ...(current.riskBasedPremiumCalculations ?? []),
-            result.premiumCalculation,
-          ],
-        }));
+      try {
+        const refreshed = await apiRequest(
+          `reviewer/box-office/applications/${encodeURIComponent(application.id)}`,
+        );
+        setApplication(refreshed.application);
+      } catch {
+        setRiskPremiumError(
+          "The calculation response was received, but saved history could not be refreshed. Reload the application to verify its history.",
+        );
       }
     } catch (requestError) {
       setRiskPremiumError(requestError.message);
@@ -4717,7 +4792,8 @@ function ReviewerPortalPage({ onNotice, onChooseProduct, menuOpen, setMenuOpen }
     }
     const signature = JSON.stringify({
       applicationId: application.id,
-      applicationUpdatedAt: application.updatedAt,
+      insuredFilm: application.film,
+      proposedReleaseDate: application.release?.theatricalDate,
       verifiedEligibleRevenueRupees: application.verifiedEligibleRevenueRupees,
       confirmedPeople: Object.values(confirmedPeople),
       directorExperienceStatus,
@@ -4751,10 +4827,44 @@ function ReviewerPortalPage({ onNotice, onChooseProduct, menuOpen, setMenuOpen }
   const historicalPerformanceSummary = riskAnalysis
     ? summarizeHistoricalPerformance(riskAnalysis, previousMoviePerformance)
     : null;
+  const savedRiskAssessment = application?.riskAssessments?.at(-1) ?? null;
+  const hasPremiumBreakdown = (calculation) =>
+    Boolean(
+      calculation &&
+      calculation.riskAssessment &&
+      Number.isFinite(calculation.riskAssessment.riskScore) &&
+      typeof calculation.riskAssessment.riskCategory === "string" &&
+      Number.isSafeInteger(calculation.approvedProductionBudgetRupees) &&
+      Number.isSafeInteger(calculation.revenueThresholdRupees) &&
+      Number.isSafeInteger(calculation.insuredLimitRupees) &&
+      Number.isSafeInteger(calculation.basePremiumRupees) &&
+      Number.isFinite(calculation.basePremiumRate) &&
+      Number.isSafeInteger(calculation.riskLoadingPremiumRupees) &&
+      Number.isFinite(calculation.riskLoadingRate) &&
+      Number.isSafeInteger(calculation.totalPremiumRupees) &&
+      calculation.calculationBreakdown &&
+      Number.isFinite(calculation.calculationBreakdown.result),
+    );
   const riskAssessed =
-    riskAnalysis?.assessmentStatus === "ASSESSED" &&
-    Number.isFinite(riskAnalysis.riskScore) &&
-    Boolean(riskAnalysis.riskCategory);
+    savedRiskAssessment?.assessmentStatus === "ASSESSED" &&
+    Number.isFinite(savedRiskAssessment.riskScore) &&
+    Boolean(savedRiskAssessment.riskCategory);
+  const latestSavedPremium =
+    application?.riskBasedPremiumCalculations?.at(-1) ?? null;
+  const activeRiskPremiumCalculation =
+    riskPremiumCalculation ??
+    (latestSavedPremium?.riskAssessment?.id === savedRiskAssessment?.id
+      ? latestSavedPremium
+      : null);
+  const canApproveApplication = Boolean(
+    riskAssessed &&
+    hasPremiumBreakdown(latestSavedPremium) &&
+    latestSavedPremium.riskAssessment.id === savedRiskAssessment.id &&
+    latestSavedPremium.approvedProductionBudgetRupees ===
+      application?.film?.productionBudgetRupees &&
+    latestSavedPremium.configurationVersion ===
+      boxOfficeConfig.riskBasedPremium.version,
+  );
   const riskConclusion = riskAnalysis
     ? getRiskConclusionAndReviewerGuidance(riskAnalysis, application)
     : null;
@@ -4875,7 +4985,7 @@ function ReviewerPortalPage({ onNotice, onChooseProduct, menuOpen, setMenuOpen }
           <div>
             <p className="section-eyebrow">RESTRICTED REVIEWER AREA</p>
             <h1>{application ? `Review ${application.id}` : "Box Office reviewer portal"}</h1>
-            <p className="coverage-lead">Academic prototype for authorized human review. A reviewer decision does not issue a policy or authorize payment.</p>
+            <p className="coverage-lead">Authorized reviewers assess each submission and record a reasoned decision. Approval creates an issued prototype policy record, but does not activate cover or authorize payment.</p>
           </div>
           <span className="reviewer-portal-badge">REVIEWER WORKSPACE</span>
         </header>
@@ -5073,7 +5183,7 @@ function ReviewerPortalPage({ onNotice, onChooseProduct, menuOpen, setMenuOpen }
                     <p className="section-eyebrow">COMMERCIAL RISK</p>
                     <h2>Risk summary</h2>
                   </div>
-                  {riskAssessed && (
+                  {riskAnalysis && riskAssessed && riskAnalysis.riskCategory && (
                     <span className={`risk-category-badge risk-category-${riskAnalysis.riskCategory}`}>
                       {riskAnalysis.riskCategory} risk
                     </span>
@@ -5084,7 +5194,21 @@ function ReviewerPortalPage({ onNotice, onChooseProduct, menuOpen, setMenuOpen }
                 )}
                 {riskAnalysisError && <p className="form-error" role="alert">{riskAnalysisError}</p>}
                 {!riskAnalysisLoading && !riskAnalysisError && !riskAnalysis && (
-                  <p className="reviewer-muted">No analysis results yet. The initial assessment runs automatically; confirm any relevant TMDB matches to include their history.</p>
+                  savedRiskAssessment ? (
+                    <p className="reviewer-muted" role="status">
+                      The current risk assessment is not available yet. A saved assessment exists
+                      {savedRiskAssessment.assessmentStatus === "ASSESSED" &&
+                      Number.isFinite(savedRiskAssessment.riskScore) &&
+                      savedRiskAssessment.riskCategory
+                        ? ` (${savedRiskAssessment.riskCategory}, score ${savedRiskAssessment.riskScore}/100)`
+                        : " but does not contain an assessed score"}.
+                    </p>
+                  ) : (
+                    <p className="reviewer-muted" role="status">
+                      Risk assessment not available yet. The initial assessment runs automatically;
+                      confirm any relevant TMDB matches to include their history.
+                    </p>
+                  )
                 )}
                 {riskAnalysis && (
                   <>
@@ -5102,24 +5226,28 @@ function ReviewerPortalPage({ onNotice, onChooseProduct, menuOpen, setMenuOpen }
                       </div>
                       <div>
                         <dt>Evidence confidence</dt>
-                        <dd>{riskAnalysis.dataQuality.confidenceScore}% · {riskAnalysis.dataQuality.confidenceLevel}</dd>
+                        <dd>{riskAnalysis.dataQuality?.confidenceScore == null
+                          ? "Not available"
+                          : `${riskAnalysis.dataQuality.confidenceScore}% · ${riskAnalysis.dataQuality.confidenceLevel ?? "level unavailable"}`}</dd>
                       </div>
-                      <div><dt>Historical movies</dt><dd>{historicalPerformanceSummary.movieCount}</dd></div>
+                      <div><dt>Historical movies</dt><dd>{historicalPerformanceSummary?.movieCount ?? "Not available"}</dd></div>
                       <div>
                         <dt>Financial coverage</dt>
-                        <dd>{riskAnalysis.dataQuality.financialCoveragePercent ?? 0}%</dd>
+                        <dd>{riskAnalysis.dataQuality?.financialCoveragePercent == null
+                          ? "Not available"
+                          : `${riskAnalysis.dataQuality.financialCoveragePercent}%`}</dd>
                       </div>
                       <div>
                         <dt>Financial data</dt>
                         <dd>
-                          {riskAnalysis.dataQuality.moviesWithUsableFinancialData ?? 0} usable
-                          <span>{riskAnalysis.dataQuality.datasetMatchedMovieCount ?? 0} dataset · {riskAnalysis.dataQuality.tmdbOnlyFinancialMovieCount ?? 0} TMDB-only</span>
+                          {riskAnalysis.dataQuality?.moviesWithUsableFinancialData ?? "Not available"} usable
+                          <span>{riskAnalysis.dataQuality?.datasetMatchedMovieCount ?? "Not available"} dataset · {riskAnalysis.dataQuality?.tmdbOnlyFinancialMovieCount ?? "Not available"} TMDB-only</span>
                         </dd>
                       </div>
                       <div>
                         <dt>Financial conflicts</dt>
-                        <dd>{riskAnalysis.dataQuality.conflictingFinancialMovieCount ?? 0} conflict
-                          <span>{riskAnalysis.dataQuality.missingFinancialMovieCount ?? 0} missing · {riskAnalysis.dataQuality.ambiguousFinancialMovieCount ?? 0} ambiguous</span>
+                        <dd>{riskAnalysis.dataQuality?.conflictingFinancialMovieCount ?? "Not available"} conflict
+                          <span>{riskAnalysis.dataQuality?.missingFinancialMovieCount ?? "Not available"} missing · {riskAnalysis.dataQuality?.ambiguousFinancialMovieCount ?? "Not available"} ambiguous</span>
                         </dd>
                       </div>
                     </dl>
@@ -5129,7 +5257,7 @@ function ReviewerPortalPage({ onNotice, onChooseProduct, menuOpen, setMenuOpen }
                         : "unavailable"}.
                     </p>
                     <p className="risk-summary-note">
-                      {riskAnalysis.dataQuality.confidenceExplanation}
+                      {riskAnalysis.dataQuality?.confidenceExplanation ?? "Confidence details are not available."}
                     </p>
                     <p className="risk-summary-note">Illustrative academic decision support only. No policy decision is made from this score.</p>
                   </>
@@ -5139,25 +5267,23 @@ function ReviewerPortalPage({ onNotice, onChooseProduct, menuOpen, setMenuOpen }
                 <p className="section-eyebrow">ACADEMIC PRICING ILLUSTRATION</p>
                 <h2>Risk-based premium calculation</h2>
                 <p className="reviewer-methodology-note">
-                  Illustrative academic assumptions only—not actuarially validated pricing, an approved premium, an offer, or a policy. The existing risk assessment is used as supplied; this calculation does not rerun or modify it.
+                  Academic illustration only—not actuarially validated or payable. The saved application budget and latest saved risk assessment are used; financial values are calculated on the server.
                 </p>
-                <label>
-                  Insured limit (INR; maximum {premiumMoney(boxOfficeConfig.riskBasedPremium.maximumInsuredLimitRupees)})
-                  <input
-                    type="number"
-                    min="1"
-                    max={boxOfficeConfig.riskBasedPremium.maximumInsuredLimitRupees}
-                    step="1"
-                    value={riskPremiumLimit}
-                    onChange={(event) => setRiskPremiumLimit(event.target.value)}
-                  />
-                </label>
-                {!riskAnalysis && !riskAnalysisLoading && (
-                  <p className="reviewer-muted">Run the risk assessment first. A premium cannot be calculated without its returned result.</p>
+                <p>Production budget in application: <strong>{premiumMoney(application.film.productionBudgetRupees)}</strong>. Approval accepts this saved budget; it cannot be changed through the calculation request.</p>
+                {!savedRiskAssessment && !riskAnalysisLoading && (
+                  <p className="reviewer-muted">Run and save a risk assessment first. A premium cannot be calculated without saved risk evidence.</p>
                 )}
-                {riskAnalysis?.assessmentStatus === "INSUFFICIENT_DATA" && (
+                {savedRiskAssessment?.assessmentStatus === "INSUFFICIENT_DATA" && (
                   <p className="form-error" role="status">
-                    Premium not calculated: usable risk evidence is required. No risk score or multiplier is inferred.
+                    Premium unavailable: this application’s saved assessment has insufficient data. Add usable risk evidence and run a new assessment; no score or multiplier is inferred.
+                  </p>
+                )}
+                {savedRiskAssessment && savedRiskAssessment.assessmentStatus !== "INSUFFICIENT_DATA" && !riskAssessed && (
+                  <p className="form-error" role="status">The saved risk assessment is invalid or incomplete. Run a new assessment before calculating a premium.</p>
+                )}
+                {savedRiskAssessment?.assessmentStatus === "ASSESSED" && riskAssessed && (
+                  <p className="risk-summary-note">
+                    Saved risk: {savedRiskAssessment.riskCategory} · score {savedRiskAssessment.riskScore}/100 · assessed {date(savedRiskAssessment.assessmentTimestamp)}.
                   </p>
                 )}
                 {riskPremiumError && <p className="form-error" role="alert">{riskPremiumError}</p>}
@@ -5169,34 +5295,47 @@ function ReviewerPortalPage({ onNotice, onChooseProduct, menuOpen, setMenuOpen }
                 >
                   {riskPremiumLoading ? "Calculating…" : "Calculate illustrative premium"}
                 </button>
-                {riskPremiumCalculation?.status === "insufficient_data" && (
-                  <p className="form-error" role="status">{riskPremiumCalculation.message}</p>
+                {activeRiskPremiumCalculation?.status === "insufficient_data" && (
+                  <p className="form-error" role="status">
+                    {activeRiskPremiumCalculation.message ?? "Premium unavailable: a usable risk assessment is required."}
+                  </p>
                 )}
-                {riskPremiumCalculation?.status === "illustrative_only" && (
+                {activeRiskPremiumCalculation?.status === "illustrative_only" &&
+                  hasPremiumBreakdown(activeRiskPremiumCalculation) && (
                   <>
                     <dl className="risk-premium-breakdown">
-                      <div><dt>Insured limit</dt><dd>{premiumMoney(riskPremiumCalculation.inputs.insuredLimitRupees, riskPremiumCalculation.currency)}</dd></div>
-                      <div><dt>Base rate</dt><dd>{(riskPremiumCalculation.inputs.baseRate * 100).toFixed(2)}%</dd></div>
-                      <div><dt>Risk category</dt><dd>{riskPremiumCalculation.inputs.riskCategory} · score {riskPremiumCalculation.riskAssessment.riskScore}/100</dd></div>
-                      <div><dt>Risk multiplier</dt><dd>{riskPremiumCalculation.inputs.riskMultiplier.toFixed(2)}×</dd></div>
-                      <div><dt>Calculated premium</dt><dd>{premiumMoney(riskPremiumCalculation.calculatedPremiumRupees, riskPremiumCalculation.currency)}</dd></div>
+                      <div><dt>Approved production budget</dt><dd>{premiumMoney(activeRiskPremiumCalculation.approvedProductionBudgetRupees, activeRiskPremiumCalculation.currency)}</dd></div>
+                      <div><dt>Revenue threshold · 49%</dt><dd>{premiumMoney(activeRiskPremiumCalculation.revenueThresholdRupees, activeRiskPremiumCalculation.currency)}</dd></div>
+                      <div><dt>Insured limit · 20%</dt><dd>{premiumMoney(activeRiskPremiumCalculation.insuredLimitRupees, activeRiskPremiumCalculation.currency)}</dd></div>
+                      <div><dt>Base premium · {(activeRiskPremiumCalculation.basePremiumRate * 100).toFixed(2)}%</dt><dd>{premiumMoney(activeRiskPremiumCalculation.basePremiumRupees, activeRiskPremiumCalculation.currency)}</dd></div>
+                      <div><dt>Risk loading · {(activeRiskPremiumCalculation.riskLoadingRate * 100).toFixed(2)}%</dt><dd>{premiumMoney(activeRiskPremiumCalculation.riskLoadingPremiumRupees, activeRiskPremiumCalculation.currency)}</dd></div>
+                      <div><dt>Total premium</dt><dd>{premiumMoney(activeRiskPremiumCalculation.totalPremiumRupees, activeRiskPremiumCalculation.currency)}</dd></div>
+                      <div><dt>Saved risk score and category</dt><dd>{activeRiskPremiumCalculation.riskAssessment.riskScore}/100 · {activeRiskPremiumCalculation.riskAssessment.riskCategory}</dd></div>
+                      <div><dt>Calculated at</dt><dd>{date(activeRiskPremiumCalculation.calculatedAt)}</dd></div>
                     </dl>
                     <p className="risk-summary-note">
-                      {riskPremiumCalculation.calculationBreakdown.substitutedFormula} = {premiumMoney(riskPremiumCalculation.calculationBreakdown.result, riskPremiumCalculation.currency)}. {riskPremiumCalculation.calculationBreakdown.rounding}
+                      {activeRiskPremiumCalculation.calculationBreakdown.formula}: base premium plus risk-loading premium. {activeRiskPremiumCalculation.calculationBreakdown.rounding}
                     </p>
+                    <p className="risk-summary-note">Saved risk assessment: {activeRiskPremiumCalculation.riskAssessment.riskCategory} ({activeRiskPremiumCalculation.riskAssessment.riskScore}/100), assessed {date(activeRiskPremiumCalculation.riskAssessment.assessmentTimestamp)}. Reviewer {activeRiskPremiumCalculation.reviewerId}; calculation configuration {activeRiskPremiumCalculation.configurationVersion}.</p>
                     <ul className="detail-bullets">
-                      {riskPremiumCalculation.assumptions.map((assumption) => <li key={assumption}>{assumption}</li>)}
+                      {(Array.isArray(activeRiskPremiumCalculation.assumptions)
+                        ? activeRiskPremiumCalculation.assumptions
+                        : []).map((assumption) => <li key={assumption}>{assumption}</li>)}
                     </ul>
-                    <p className="portal-prototype-notice">This saved calculation is an internal academic illustration only. It is not approved, payable, or bound to a policy.</p>
+                    <p className="portal-prototype-notice">This saved calculation is illustrative only and is not actuarially validated. Approval records these values in an issued but inactive prototype policy.</p>
                   </>
                 )}
-                {(application.riskBasedPremiumCalculations ?? []).length > 0 && (
+                {(application.riskBasedPremiumCalculations ?? []).some(hasPremiumBreakdown) && (
                   <details>
                     <summary>Saved premium calculation history ({application.riskBasedPremiumCalculations.length})</summary>
                     <ul className="detail-bullets">
-                      {application.riskBasedPremiumCalculations.map((calculation) => (
+                      {application.riskBasedPremiumCalculations.filter(hasPremiumBreakdown).map((calculation) => (
                         <li key={calculation.id}>
-                          {premiumMoney(calculation.calculatedPremiumRupees, calculation.currency)} · limit {premiumMoney(calculation.inputs.insuredLimitRupees, calculation.currency)} · {calculation.riskAssessment.riskCategory} ({calculation.riskAssessment.riskScore}/100) · {date(calculation.calculatedAt)}
+                          <strong>{premiumMoney(calculation.totalPremiumRupees, calculation.currency)} illustrative total premium</strong>
+                          <br />Budget {premiumMoney(calculation.approvedProductionBudgetRupees, calculation.currency)} · threshold {premiumMoney(calculation.revenueThresholdRupees, calculation.currency)} · limit {premiumMoney(calculation.insuredLimitRupees, calculation.currency)}
+                          <br />Base {premiumMoney(calculation.basePremiumRupees, calculation.currency)} at {(calculation.basePremiumRate * 100).toFixed(2)}% · risk loading {premiumMoney(calculation.riskLoadingPremiumRupees, calculation.currency)} at {(calculation.riskLoadingRate * 100).toFixed(2)}%
+                          <br />Saved risk: {calculation.riskAssessment.riskCategory} ({calculation.riskAssessment.riskScore}/100) · assessed {date(calculation.riskAssessment.assessmentTimestamp)}
+                          <br />Calculated {date(calculation.calculatedAt)} · reviewer {calculation.reviewerId} · configuration {calculation.configurationVersion}
                         </li>
                       ))}
                     </ul>
@@ -5613,7 +5752,7 @@ function ReviewerPortalPage({ onNotice, onChooseProduct, menuOpen, setMenuOpen }
                         ))}</ul>
                       )}
                       <h3>Data completeness and confidence</h3>
-                      <p>Available factor weight: {riskAnalysis.dataQuality.dataCompletenessPercent}% · confidence: {riskAnalysis.dataQuality.confidenceScore}% ({riskAnalysis.dataQuality.confidenceLevel}) · source quality: {riskAnalysis.dataQuality.source}</p>
+                      <p>Available factor weight: {riskAnalysis.dataQuality?.dataCompletenessPercent ?? "Not available"}% · confidence: {riskAnalysis.dataQuality?.confidenceScore ?? "Not available"}% ({riskAnalysis.dataQuality?.confidenceLevel ?? "level unavailable"}) · source quality: {riskAnalysis.dataQuality?.source ?? "Not available"}</p>
                       {riskAnalysis.missingInformation.length > 0 && (
                         <>
                           <h4>Manual review required</h4>
@@ -5801,11 +5940,11 @@ function ReviewerPortalPage({ onNotice, onChooseProduct, menuOpen, setMenuOpen }
                 <textarea required minLength="5" maxLength="1000" value={reason} onChange={(event) => setReason(event.target.value)} />
               </label>
               <div className="reviewer-action-row">
-                <button className="outline-link" type="button" disabled={saving || reason.trim().length < 5} onClick={() => recordApplicationDecision("approved")}>Approve for academic review only</button>
+                <button className="outline-link" type="button" disabled={saving || reason.trim().length < 5 || !canApproveApplication} onClick={() => recordApplicationDecision("approved")}>Approve and issue inactive policy record</button>
                 <button className="outline-link" type="button" disabled={saving || reason.trim().length < 5} onClick={() => recordApplicationDecision("needs_clarification")}>Request clarification</button>
                 <button className="outline-link" type="button" disabled={saving || reason.trim().length < 5} onClick={() => recordApplicationDecision("rejected")}>Reject application</button>
               </div>
-              <p className="portal-prototype-notice">Approval is a recorded academic reviewer outcome only. It does not create a policy, quote, coverage commitment, payment, or claim approval.</p>
+              <p className="portal-prototype-notice">Approval requires the current saved risk assessment and premium breakdown. It issues a prototype policy record with the displayed financial snapshot; it does not activate insurance cover or process payment.</p>
               {application.reviewOutcome && <p>Latest decision: <strong>{application.reviewOutcome.decision.replaceAll("_", " ")}</strong> · {application.reviewOutcome.reason} · reviewer {application.reviewOutcome.reviewerId} · {date(application.reviewOutcome.occurredAt)}</p>}
               <h3>Decision & response history</h3>
               {applicationHistory.length ? (
@@ -5958,7 +6097,6 @@ function BoxOfficeUnderwritingPage({ onNotice, onChooseProduct, menuOpen, setMen
           body: JSON.stringify({
             configurationVersion,
             currency: configuration.currency,
-            insuredLimitRupees: Number(values.insuredLimit ?? configuration.premium.defaultInsuredLimitRupees),
             benchmarkRupees: values.benchmarkRupees === undefined || values.benchmarkRupees === ""
               ? null
               : Number(values.benchmarkRupees),
@@ -6027,10 +6165,10 @@ function BoxOfficeUnderwritingPage({ onNotice, onChooseProduct, menuOpen, setMen
               </div>
             ))}
             <h3>Illustrative calculation draft</h3>
-            <p className="field-help">The premium uses the latest saved risk assessment and the separate configured academic premium rates. The selected calculation configuration still governs revenue and deductible arithmetic. This is not a quote, policy, claim decision or payout.</p>
+            <p className="field-help">Premium figures are calculated from the saved production budget and risk assessment on the server. The selected configuration applies only to the separate revenue illustration; no deductible is added to the premium.</p>
             {application.riskBasedPremiumCalculations?.length ? (
               <p className="reviewer-methodology-note">
-                Premium source: {application.riskBasedPremiumCalculations.at(-1).riskAssessment.riskCategory} risk · score {application.riskBasedPremiumCalculations.at(-1).riskAssessment.riskScore}/100 · assessed {new Date(application.riskBasedPremiumCalculations.at(-1).riskAssessment.assessmentTimestamp).toLocaleString()} · multiplier {application.riskBasedPremiumCalculations.at(-1).inputs.riskMultiplier}×.
+                Premium source: {application.riskBasedPremiumCalculations.at(-1).riskAssessment.riskCategory} risk · score {application.riskBasedPremiumCalculations.at(-1).riskAssessment.riskScore}/100 · risk loading {(application.riskBasedPremiumCalculations.at(-1).riskLoadingRate * 100).toFixed(2)}% · calculated from saved budget {formatINR(application.riskBasedPremiumCalculations.at(-1).approvedProductionBudgetRupees)}.
               </p>
             ) : (
               <p className="form-error" role="status">
@@ -6049,7 +6187,7 @@ function BoxOfficeUnderwritingPage({ onNotice, onChooseProduct, menuOpen, setMen
               }));
               return (
             <div className="form-grid">
-              <label>Insured limit ({configuration.currency})<input type="number" min="1" max={configuration.premium.maximumInsuredLimitRupees} step="1" value={values.insuredLimit ?? configuration.premium.defaultInsuredLimitRupees} onChange={(event) => setCalculationInput("insuredLimit", event.target.value)} /></label>
+              <p>Production budget used for premium calculation: <strong>{formatINR(application.approvedProductionBudgetRupees ?? application.film.productionBudgetRupees)}</strong> (read from this saved application).</p>
               <label>Hypothetical benchmark ({configuration.currency})<input type="number" min="1" step="1" value={values.benchmarkRupees ?? ""} onChange={(event) => setCalculationInput("benchmarkRupees", event.target.value)} /></label>
               <label>Candidate eligible loss ({configuration.currency}; remains unverified)<input type="number" min="0" step="1" value={values.eligibleLossRupees ?? ""} onChange={(event) => setCalculationInput("eligibleLossRupees", event.target.value)} /></label>
             </div>
@@ -6059,7 +6197,7 @@ function BoxOfficeUnderwritingPage({ onNotice, onChooseProduct, menuOpen, setMen
             {(application.calculationDrafts ?? []).map((draft) => (
               <p key={draft.id}>Saved draft {draft.configurationVersion}: {formatINR(draft.premiumEstimate.estimatedPremiumRupees)} illustrative premium · {draft.shortfallCalculation.status.replaceAll("_", " ")} · {draft.decision.reason}</p>
             ))}
-            <p className="field-help">The deductible comes from the chosen configuration. Candidate loss is not verified; no claim decision or payout is calculated. No offer, payment or policy issuance is enabled.</p>
+            <p className="field-help">Candidate loss is not verified; no claim decision or payout is calculated. This separate illustration does not change policy terms or premium inputs.</p>
           </article>
         ))}
       </main>

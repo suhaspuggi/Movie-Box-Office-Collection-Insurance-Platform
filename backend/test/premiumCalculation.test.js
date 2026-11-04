@@ -5,7 +5,9 @@ import { calculateRiskBasedPremium } from "../src/premiumCalculation.js";
 
 function assessedRisk(overrides = {}) {
   return {
+    id: "RISK-2026-TEST",
     applicationId: "BO-2026-TEST",
+    reviewerId: "reviewer-test",
     assessmentStatus: "ASSESSED",
     riskScore: 35,
     riskCategory: "moderate",
@@ -14,95 +16,106 @@ function assessedRisk(overrides = {}) {
   };
 }
 
-test("risk-based premium applies insured limit, configured base rate, and assessment multiplier", () => {
-  const result = calculateRiskBasedPremium({
-    insuredLimitRupees: 100000000,
-    riskAssessment: assessedRisk(),
+function calculate(approvedProductionBudgetRupees, riskAssessment = assessedRisk(), configuration) {
+  return calculateRiskBasedPremium({
+    approvedProductionBudgetRupees,
+    riskAssessment,
+    ...(configuration ? { configuration } : {}),
   });
+}
+
+test("₹100 crore moderate-risk budget produces a complete premium breakdown", () => {
+  const result = calculate(10_000_000_000);
 
   assert.equal(result.status, "illustrative_only");
-  assert.equal(result.calculatedPremiumRupees, 10000000);
+  assert.equal(result.approvedProductionBudgetRupees, 10_000_000_000);
+  assert.equal(result.revenueThresholdRupees, 4_900_000_000);
+  assert.equal(result.insuredLimitRupees, 2_000_000_000);
+  assert.equal(result.basePremiumRate, 0.05);
+  assert.equal(result.basePremiumRupees, 500_000_000);
+  assert.equal(result.riskLoadingRate, 0.02);
+  assert.equal(result.riskLoadingPremiumRupees, 200_000_000);
+  assert.equal(result.totalPremiumRupees, 700_000_000);
+  assert.equal(result.calculatedPremiumRupees, result.totalPremiumRupees);
   assert.equal(result.currency, "INR");
-  assert.deepEqual(result.inputs, {
-    insuredLimitRupees: 100000000,
-    baseRate: 0.08,
-    riskMultiplier: 1.25,
-    riskCategory: "moderate",
-  });
-  assert.equal(result.calculationBreakdown.substitutedFormula, "100000000 × 0.08 × 1.25");
+  assert.equal(
+    result.calculationBreakdown.result,
+    result.basePremiumRupees + result.riskLoadingPremiumRupees,
+  );
+  assert.equal(result.riskAssessment.applicationId, "BO-2026-TEST");
+  assert.equal(result.riskAssessment.reviewerId, "reviewer-test");
 });
 
-test("risk-based premium rejects missing, invalid, and over-maximum insured limits", () => {
-  for (const insuredLimitRupees of [undefined, null, 0, -1, 1.5, Number.POSITIVE_INFINITY]) {
+test("risk-loading rates follow the existing assessed risk category", () => {
+  const cases = [
+    { riskScore: 10, riskCategory: "low", rate: 0, loading: 0 },
+    { riskScore: 35, riskCategory: "moderate", rate: 0.02, loading: 2_000_000 },
+    { riskScore: 65, riskCategory: "high", rate: 0.04, loading: 4_000_000 },
+  ];
+  for (const { riskScore, riskCategory, rate, loading } of cases) {
+    const result = calculate(
+      100_000_000,
+      assessedRisk({ riskScore, riskCategory }),
+    );
+    assert.equal(result.riskLoadingRate, rate);
+    assert.equal(result.riskLoadingPremiumRupees, loading);
+    assert.equal(result.totalPremiumRupees, result.basePremiumRupees + loading);
+  }
+});
+
+test("percentage calculations handle the smallest supported budget and round to whole rupees", () => {
+  const result = calculate(101);
+  assert.equal(result.revenueThresholdRupees, 49);
+  assert.equal(result.insuredLimitRupees, 20);
+  assert.equal(result.basePremiumRupees, 5);
+  assert.equal(result.riskLoadingPremiumRupees, 2);
+  assert.equal(result.totalPremiumRupees, 7);
+});
+
+test("premium calculation rejects missing, non-positive, fractional, and unsafe budgets", () => {
+  for (const approvedProductionBudgetRupees of [
+    undefined,
+    null,
+    0,
+    -1,
+    1.5,
+    Number.POSITIVE_INFINITY,
+    Number.MAX_SAFE_INTEGER + 1,
+  ]) {
     assert.throws(
-      () => calculateRiskBasedPremium({
-        insuredLimitRupees,
-        riskAssessment: assessedRisk(),
-      }),
-      /Insured limit/,
+      () => calculate(approvedProductionBudgetRupees),
+      (error) =>
+        error.status === 422 ||
+        /outside the supported whole-rupee range/.test(error.message),
     );
   }
-  assert.throws(
-    () => calculateRiskBasedPremium({
-      insuredLimitRupees: boxOfficeConfig.riskBasedPremium.maximumInsuredLimitRupees + 1,
-      riskAssessment: assessedRisk(),
-    }),
-    /Insured limit/,
-  );
 });
 
-test("risk-based premium accepts the configured maximum insured limit", () => {
-  const maximum = boxOfficeConfig.riskBasedPremium.maximumInsuredLimitRupees;
-  const result = calculateRiskBasedPremium({
-    insuredLimitRupees: maximum,
-    riskAssessment: assessedRisk({ riskScore: 65, riskCategory: "high" }),
-  });
-
-  assert.equal(result.inputs.insuredLimitRupees, maximum);
-  assert.equal(result.calculatedPremiumRupees, 120000000);
-});
-
-test("risk-based premium rejects invalid base rates, risk multipliers, and mismatched risk categories", () => {
-  for (const baseRate of [0, -0.01, 1.01, Number.NaN]) {
+test("premium calculation validates configured rates and currency", () => {
+  for (const configuration of [
+    { ...boxOfficeConfig.riskBasedPremium, baseRate: 0 },
+    { ...boxOfficeConfig.riskBasedPremium, baseRate: 1.01 },
+    { ...boxOfficeConfig.riskBasedPremium, revenueThresholdRate: 1 },
+    { ...boxOfficeConfig.riskBasedPremium, insuredLimitRate: 0 },
+    {
+      ...boxOfficeConfig.riskBasedPremium,
+      riskLoadingRates: {
+        ...boxOfficeConfig.riskBasedPremium.riskLoadingRates,
+        moderate: Number.NaN,
+      },
+    },
+    { ...boxOfficeConfig.riskBasedPremium, currency: "USD" },
+  ]) {
     assert.throws(
-      () => calculateRiskBasedPremium({
-        insuredLimitRupees: 100000,
-        riskAssessment: assessedRisk(),
-        configuration: {
-          ...boxOfficeConfig.riskBasedPremium,
-          baseRate,
-        },
-      }),
+      () => calculate(100_000, assessedRisk(), configuration),
       /configuration is invalid/,
     );
   }
-  for (const riskMultiplier of [0, -1, 10.1, Number.NaN]) {
-    assert.throws(
-      () => calculateRiskBasedPremium({
-        insuredLimitRupees: 100000,
-        riskAssessment: assessedRisk(),
-        configuration: {
-          ...boxOfficeConfig.riskBasedPremium,
-          riskMultipliers: {
-            ...boxOfficeConfig.riskBasedPremium.riskMultipliers,
-            moderate: riskMultiplier,
-          },
-        },
-      }),
-      /configuration is invalid/,
-    );
-  }
-  assert.throws(
-    () => calculateRiskBasedPremium({
-      insuredLimitRupees: 100000,
-      riskAssessment: assessedRisk({ riskCategory: "low" }),
-    }),
-    /Risk category must match/,
-  );
 });
 
-test("insufficient-data and null-score assessments never produce a premium", () => {
+test("missing and insufficient risk assessments never produce a premium", () => {
   for (const riskAssessment of [
+    null,
     assessedRisk({
       assessmentStatus: "INSUFFICIENT_DATA",
       riskScore: null,
@@ -110,71 +123,35 @@ test("insufficient-data and null-score assessments never produce a premium", () 
     }),
     assessedRisk({ riskScore: null, riskCategory: null }),
   ]) {
-    const result = calculateRiskBasedPremium({
-      insuredLimitRupees: 100000,
-      riskAssessment,
-    });
-
-    assert.equal(result.status, "insufficient_data");
-    assert.equal(result.calculatedPremiumRupees, null);
-    assert.match(result.message, /usable risk evidence is required/i);
+    assert.throws(
+      () => calculate(100_000, riskAssessment),
+      (error) => error.status === 409,
+    );
   }
 });
 
-test("assessed score must be valid and its category must match the risk result", () => {
-  assert.throws(
-    () => calculateRiskBasedPremium({
-      insuredLimitRupees: 100000,
-      riskAssessment: assessedRisk({ riskScore: -1 }),
-    }),
-    /from 0 to 100/,
-  );
-  assert.throws(
-    () => calculateRiskBasedPremium({
-      insuredLimitRupees: 100000,
-      riskAssessment: assessedRisk({ assessmentStatus: "PENDING" }),
-    }),
-    /must be ASSESSED/,
-  );
+test("risk assessment must be valid, saved, timestamped, and category-consistent", () => {
+  for (const riskAssessment of [
+    assessedRisk({ assessmentStatus: "PENDING" }),
+    assessedRisk({ riskScore: -1 }),
+    assessedRisk({ riskScore: 101 }),
+    assessedRisk({ riskScore: 10, riskCategory: "moderate" }),
+    assessedRisk({ applicationId: "" }),
+    assessedRisk({ reviewerId: "" }),
+    assessedRisk({ assessmentTimestamp: "not-a-date" }),
+  ]) {
+    assert.throws(
+      () => calculate(100_000, riskAssessment),
+      (error) => error.status === 409,
+    );
+  }
 });
 
-test("premium uses INR and rounds consistently to the configured two decimal places", () => {
-  const configuration = {
-    ...boxOfficeConfig.riskBasedPremium,
-    baseRate: 0.000001,
-    riskMultipliers: {
-      ...boxOfficeConfig.riskBasedPremium.riskMultipliers,
-      moderate: 1.333,
-    },
-  };
-  const result = calculateRiskBasedPremium({
-    insuredLimitRupees: 1234567,
-    riskAssessment: assessedRisk(),
-    configuration,
-  });
+test("identical inputs and configuration produce the same financial breakdown", () => {
+  const first = calculate(50_000_000);
+  const second = calculate(50_000_000);
 
-  assert.equal(result.currency, "INR");
-  assert.equal(result.calculatedPremiumRupees, 1.65);
-  assert.match(result.calculationBreakdown.rounding, /2 decimal places in INR/);
-  assert.throws(
-    () => calculateRiskBasedPremium({
-      insuredLimitRupees: 100000,
-      riskAssessment: assessedRisk(),
-      configuration: { ...configuration, currency: "USD" },
-    }),
-    /configuration is invalid/,
-  );
-});
-
-test("identical inputs and configuration produce the same premium", () => {
-  const input = {
-    insuredLimitRupees: 50000000,
-    riskAssessment: assessedRisk({ riskScore: 65, riskCategory: "high" }),
-  };
-  const first = calculateRiskBasedPremium(input);
-  const second = calculateRiskBasedPremium(input);
-
-  assert.equal(first.calculatedPremiumRupees, second.calculatedPremiumRupees);
+  assert.equal(first.totalPremiumRupees, second.totalPremiumRupees);
   assert.deepEqual(first.inputs, second.inputs);
-  assert.deepEqual(first.configurationVersion, second.configurationVersion);
+  assert.deepEqual(first.calculationBreakdown, second.calculationBreakdown);
 });

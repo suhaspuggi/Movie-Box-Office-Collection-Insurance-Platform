@@ -1,6 +1,10 @@
 const statusLabels = {
+  active: "Active",
+  approved_for_issuance: "Approved for issuance",
   additional_information_required: "Additional information required",
   customer_response_received: "Response submitted — awaiting reviewer",
+  issued: "Issued — not active",
+  policy_issued: "Policy issued — not active",
   approved_for_academic_review: "Approved for academic review only",
   rejected_for_academic_review: "Rejected for academic review",
 };
@@ -25,7 +29,18 @@ export function getLatestBoxOfficeReviewerDecision(application) {
 
 export function getCustomerFacingBoxOfficeStatus(application) {
   const decision = getLatestBoxOfficeReviewerDecision(application);
-  if (decision?.decision === "approved") return "approved_for_academic_review";
+  if (decision?.decision === "approved") {
+    if (application.policy?.status === "active" || application.status === "active") {
+      return "active";
+    }
+    if (
+      application.policy ||
+      ["policy_issued", "approved_for_issuance"].includes(application.status)
+    ) {
+      return "policy_issued";
+    }
+    return "approved_for_academic_review";
+  }
   if (decision?.decision === "rejected") return "rejected_for_academic_review";
 
   if (decision?.decision === "needs_clarification") {
