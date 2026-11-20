@@ -3731,6 +3731,217 @@ a {
   padding: clamp(17px, 3vw, 23px);
 }
 
+.policy-card {
+  gap: 16px;
+}
+
+.policy-card .policy-financial-summary {
+  margin: 0;
+  padding: 16px;
+  border: 1px solid #eee7de;
+  border-radius: 12px;
+  background: #fffaf5;
+}
+
+.policy-card .policy-financial-summary div {
+  padding: 10px 0;
+}
+
+.policy-card .policy-financial-summary div + div {
+  border-top: 1px solid #eee7de;
+}
+
+.policy-details {
+  border-top: 1px solid #eee7de;
+  padding-top: 13px;
+}
+
+.policy-details summary {
+  color: var(--navy);
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.policy-detail-content {
+  display: grid;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.policy-detail-content h3 {
+  margin: 8px 0 0;
+  color: var(--navy-dark);
+  font-family: Montserrat, sans-serif;
+  font-size: 14px;
+}
+
+.policy-document-section {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid #dfe7e5;
+  border-radius: 12px;
+  background: #f7fbfa;
+}
+
+.policy-document-section h3,
+.policy-document-section p {
+  margin: 0;
+}
+
+.policy-document-section .outline-link {
+  justify-self: start;
+  max-width: 100%;
+}
+
+.portal-billing-controls {
+  display: grid;
+  gap: 12px;
+  border: 1px solid #dfe7e5;
+  border-radius: 12px;
+  padding: 16px;
+  background: #f7fbfa;
+}
+
+.invoice-success,
+.invoice-history {
+  display: grid;
+  gap: 12px;
+  border: 1px solid #cfe2de;
+  border-radius: 12px;
+  padding: 15px;
+  background: #f2faf7;
+}
+
+.invoice-success {
+  grid-template-columns: 1fr auto;
+  align-items: center;
+}
+
+.invoice-success strong,
+.invoice-history h3 {
+  color: #267569;
+}
+
+.invoice-history {
+  border-color: #eee7de;
+  background: #fffaf5;
+}
+
+.invoice-history h3 {
+  margin: 0;
+  color: var(--navy-dark);
+  font-family: Montserrat, sans-serif;
+  font-size: 15px;
+}
+
+.invoice-history-row {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 12px;
+  border-top: 1px solid #eee7de;
+  padding-top: 11px;
+}
+
+.invoice-history-row div {
+  display: grid;
+  gap: 3px;
+}
+
+.invoice-history-row span {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.invoice-history-row > strong {
+  color: var(--navy-dark);
+  font-size: 13px;
+}
+
+.invoice-history-row .outline-link {
+  min-height: 34px;
+}
+
+.portal-billing-controls .auth-form {
+  margin: 0;
+}
+
+.reviewer-claims-heading {
+  align-items: flex-start;
+  text-align: left;
+}
+
+.reviewer-claims-empty {
+  min-height: 270px;
+  align-items: center;
+  justify-items: center;
+  text-align: center;
+}
+
+.reviewer-claims-empty h2 {
+  margin: 0;
+  color: var(--navy-dark);
+  font-family: Montserrat, sans-serif;
+}
+
+.reviewer-claims-empty-icon {
+  display: grid;
+  width: 52px;
+  height: 52px;
+  place-items: center;
+  border: 1px solid #cfe2de;
+  border-radius: 50%;
+  color: #267569;
+  background: #eef8f5;
+  font-size: 25px;
+  font-weight: 800;
+}
+
+.reviewer-claims-empty .outline-link {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+.reviewer-claim-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.reviewer-claim-summary span {
+  display: grid;
+  gap: 5px;
+  border: 1px solid #eee7de;
+  border-radius: 10px;
+  padding: 12px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.reviewer-claim-summary strong {
+  color: var(--navy-dark);
+  font-size: 13px;
+}
+
+.reviewer-claim-reason {
+  display: grid;
+  gap: 7px;
+  color: var(--navy-dark);
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.reviewer-claim-reason textarea {
+  width: 100%;
+  min-height: 110px;
+  resize: vertical;
+}
+
 .portal-record-card h2,
 .portal-record-card h3 {
   margin: 0;
@@ -5120,6 +5331,39 @@ a {
   border-top: 3px solid var(--navy);
 }
 
+.reviewer-portal .policy-issued-success {
+  border-top-color: #267569;
+  text-align: center;
+}
+
+.reviewer-portal .policy-issued-success-icon {
+  display: grid;
+  width: 52px;
+  height: 52px;
+  margin: 4px auto 14px;
+  place-items: center;
+  border-radius: 50%;
+  color: #fff;
+  background: #267569;
+  font-size: 30px;
+  font-weight: 800;
+}
+
+.reviewer-portal .policy-issued-success .portal-details {
+  margin-top: 22px;
+  text-align: left;
+}
+
+.reviewer-portal .policy-issued-success .reviewer-action-row {
+  justify-content: center;
+}
+
+.reviewer-portal .policy-issued-success .outline-link {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
 .reviewer-portal .review-document-row {
   border: 1px solid var(--border);
   border-radius: 11px;
@@ -5186,6 +5430,32 @@ a {
 }
 
 @media (max-width: 700px) {
+  .invoice-success,
+  .invoice-history-row {
+    grid-template-columns: 1fr;
+  }
+
+  .reviewer-claim-summary {
+    grid-template-columns: 1fr;
+  }
+
+  .policy-card .policy-financial-summary {
+    padding: 12px;
+  }
+
+  .portal-billing-controls,
+  .policy-document-section {
+    padding: 12px;
+  }
+
+  .portal-billing-controls .portal-activity-list li {
+    flex-wrap: wrap;
+  }
+
+  .portal-billing-controls .portal-activity-list li > button {
+    margin-left: 21px;
+  }
+
   .reviewer-workload {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

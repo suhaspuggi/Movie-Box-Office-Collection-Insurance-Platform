@@ -4,11 +4,14 @@
   "type": "module",
   "scripts": {
     "start": "node src/server.js",
-    "test": "node --test"
+    "test": "node --test",
+    "migrate:json": "node scripts/migrateJsonToMongo.js",
+    "validate:migration": "node scripts/validateMongoMigration.js"
   },
   "dependencies": {
     "@e965/xlsx": "^0.20.3",
     "dotenv": "^18.0.9",
-    "mongoose": "^9.11.4"
+    "mongoose": "^9.11.4",
+    "pdf-lib": "^1.17.1"
   }
 }

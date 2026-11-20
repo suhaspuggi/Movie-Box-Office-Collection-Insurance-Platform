@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import dotenv from "dotenv";
 import {
+  createHash,
   randomBytes,
   randomUUID,
   scryptSync,
@@ -9,9 +10,18 @@ import {
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
 import { boxOfficeConfig } from "../../frontend/src/coverageData.js";
 import { hasOutstandingBoxOfficeClarification } from "../../frontend/src/boxOfficeApplicationStatus.js";
-import { connectDB } from "./db.js";
+import {
+  connectDB,
+  getStorageMode,
+  loadMongoStore,
+  persistMongoStore,
+  shouldUseJsonTestStore,
+} from "./db.js";
+import mongoose from "mongoose";
+import { Invoice, Payment } from "./models.js";
 import { handleHistoricalFilmRequest } from "./routes/historicalFilmRoutes.js";
 import { handleRiskAnalysisRequest } from "./routes/riskAnalysisRoutes.js";
 import { calculateRiskBasedPremium } from "./premiumCalculation.js";
@@ -35,17 +45,22 @@ import {
   boxOfficePublicConfig,
   canIssuePolicy,
   calculateIllustrativePayout,
+  calculateClaimPayout,
   calculateRevenueShortfall,
   calculateVerifiedEligibleRevenue,
   classifyReleaseDateChange,
+  createBillingSchedule,
   createApplicationDocumentChecklist,
   findReleaseConflicts,
   getApplicationDeadlines,
   isUnderwriter,
   isValidStatus,
   parseCalendarDate,
+  findDuplicateRevenueEvidence,
+  getClaimEligibility,
   reviewBoxOfficeRevenueEntry,
   setDocumentReview,
+  transitionClaimStatus,
   validateBoxOfficeApplication,
 } from "./boxOfficeModel.js";
 
@@ -65,6 +80,8 @@ const maximumRequestBytes = 1024 * 1024;
 const sessionLifetimeSeconds = 8 * 60 * 60;
 const sessions = new Map();
 const loginAttempts = new Map();
+const paymentLocks = new Map();
+const storageMode = getStorageMode();
 let store;
 let writeQueue = Promise.resolve();
 
@@ -78,6 +95,20 @@ function safeUser(user) {
 }
 
 async function loadStore() {
+  if (storageMode === "mongodb" && !shouldUseJsonTestStore()) {
+    const parsed = await loadMongoStore();
+    addCalculationConfiguration(parsed.boxOfficeCalculationConfigurations);
+    for (const application of parsed.boxOfficeApplications) {
+      application.calculationDrafts ??= [];
+      application.reviewDecisions ??= [];
+      application.claims ??= [];
+      application.auditEvents ??= [];
+      application.riskAssessments ??= [];
+      application.revenueStreams ??= [];
+      application.payment = application.policy?.billing ?? application.payment;
+    }
+    return parsed;
+  }
   try {
     const parsed = JSON.parse(await readFile(storePath, "utf8"));
     if (
@@ -108,6 +139,17 @@ async function loadStore() {
       }
       application.calculationDrafts ??= [];
       application.reviewDecisions ??= [];
+      application.claims ??= [];
+      for (const claim of application.claims) {
+        claim.revenueEvidence ??= [];
+        claim.statusHistory ??= [];
+        claim.payout ??= null;
+        claim.calculation ??= null;
+      }
+      if (application.policy) {
+        application.policy.billing ??= createBillingAccount(application.policy);
+        application.payment = application.policy.billing;
+      }
     }
     return parsed;
   } catch (error) {
@@ -143,6 +185,10 @@ function addCalculationConfiguration(configurations) {
 }
 
 function persistStore() {
+  if (storageMode === "mongodb" && !shouldUseJsonTestStore()) {
+    writeQueue = writeQueue.then(() => persistMongoStore(store));
+    return writeQueue;
+  }
   const contents = JSON.stringify(store, null, 2);
   writeQueue = writeQueue.then(async () => {
     await mkdir(dirname(storePath), { recursive: true });
@@ -572,6 +618,51 @@ function publicBoxOfficeApplication(application) {
   return result;
 }
 
+function claimEligibilityForApplication(application) {
+  return getClaimEligibility(application.policy, application.claimIncidentDate);
+}
+
+function publicClaim(application, claim) {
+  return {
+    ...claim,
+    eligibility: getClaimEligibility(application.policy, claim.incidentDate),
+  };
+}
+
+function policyAcceptedRevenueStreams(application) {
+  return application.policy?.snapshot?.acceptedRevenueStreams ??
+    application.policy?.acceptedRevenueStreams ??
+    [];
+}
+
+function claimRevenueInputs(application, claim) {
+  const acceptedStreams = policyAcceptedRevenueStreams(application);
+  return (claim.revenueEvidence ?? []).map((entry) => {
+    const policyStream = acceptedStreams.find(
+      (stream) => stream.id === entry.policyRevenueStreamId ||
+        stream.category === entry.category,
+    );
+    return {
+      ...entry,
+      receiptId: entry.receiptId,
+      accepted: entry.reviewStatus === "accepted",
+      verified: entry.reviewStatus === "accepted",
+      category: policyStream?.category ?? entry.category,
+      currency: policyStream?.currency ?? entry.currency,
+    };
+  });
+}
+
+function calculateClaimRevenue(application, claim) {
+  const configuration = application.policy?.snapshot?.financial?.claimCalculationConfigurationSnapshot ??
+    application.policy?.financialSnapshot?.claimCalculationConfigurationSnapshot ??
+    boxOfficeConfig.calculation;
+  return calculateVerifiedEligibleRevenue({
+    revenueStreams: claimRevenueInputs(application, claim),
+    configuration,
+  });
+}
+
 function currentApplicationBudget(application) {
   return application.approvedProductionBudgetRupees ??
     application.film?.productionBudgetRupees;
@@ -607,10 +698,31 @@ function createPolicySnapshot(application, premiumCalculation, reviewer, issuedA
       category: stream.category,
       classification: stream.classification,
       currency: stream.currency,
+      grossAmountRupees: stream.grossAmount,
+      declaredProducerShareRupees: stream.producerShareAmount,
+      declaredDeductionsRupees: stream.deductionsAmount,
+      acceptedBasis: "reviewer_accepted_net_producer_revenue",
       acceptedNetRevenueRupees: stream.reviewerAcceptedNetRevenueRupees,
+      agreementReference: stream.agreementReference,
+      counterparty: stream.counterparty,
+      territory: stream.territory,
       evidenceReference: stream.evidenceReference,
+      verificationStatus: stream.verificationStatus,
       acceptedAt: stream.reviewHistory?.at(-1)?.occurredAt ?? null,
     }));
+  const excludedRevenueStreams = application.revenueStreams
+    .filter((stream) => stream.acceptanceStatus !== "accepted")
+    .map((stream) => ({
+      id: stream.id,
+      category: stream.category,
+      classification: stream.classification,
+      currency: stream.currency,
+      territory: stream.territory,
+      status: stream.acceptanceStatus,
+    }));
+  const coverageSummary = acceptedRevenueStreams.length
+    ? `Only explicitly accepted revenue streams are included: ${acceptedRevenueStreams.map(({ category }) => category).join(", ")}.`
+    : "No revenue streams are included because none were explicitly accepted by a reviewer.";
   const exclusionTerms = boxOfficeConfig.terms.filter(({ heading }) =>
     /exclusions/i.test(heading),
   );
@@ -631,15 +743,16 @@ function createPolicySnapshot(application, premiumCalculation, reviewer, issuedA
     configurationSnapshot: structuredClone(
       premiumCalculation.configurationSnapshot,
     ),
+    claimCalculationConfigurationSnapshot: structuredClone(boxOfficeConfig.calculation),
     riskAssessment: structuredClone(premiumCalculation.riskAssessment),
   };
-  return {
+  const policy = {
     id: policyNumber,
     policyNumber,
-    status: "issued",
+    status: "active",
     issuedAt,
     issuedBy: reviewer.id,
-    activeAt: null,
+    activeAt: issuedAt,
     movieReleaseDate: application.release.theatricalDate,
     approvedProductionBudgetRupees:
       financialSnapshot.approvedProductionBudgetRupees,
@@ -649,6 +762,8 @@ function createPolicySnapshot(application, premiumCalculation, reviewer, issuedA
     currency: financialSnapshot.currency,
     financialSnapshot,
     acceptedRevenueStreams,
+    excludedRevenueStreams,
+    coverageSummary,
     policyTerms: {
       version: boxOfficeConfig.termsVersion,
       terms: structuredClone(boxOfficeConfig.terms),
@@ -656,16 +771,18 @@ function createPolicySnapshot(application, premiumCalculation, reviewer, issuedA
       exclusions: structuredClone(exclusionTerms),
     },
     billingRules: {
-      status: application.payment?.status ?? "not_configured",
+      status: "unpaid",
       paymentProviderConfigured: boxOfficeConfig.paymentProviderConfigured,
-      installments: "not_configured",
-      paymentTerms: "not_configured",
+      installments: "customer_selectable",
+      paymentTerms: `Full premium due by release date plus ${boxOfficeConfig.billing.premiumDueDaysAfterRelease} calendar days.`,
     },
     claimRules: {
       status: "human_review_required",
       claimSteps: structuredClone(boxOfficeConfig.proposedClaimSteps),
+      customerResponsibilities: structuredClone(boxOfficeConfig.customerResponsibilities),
       coverageTrigger: boxOfficeConfig.coverageTrigger,
-      payoutFormula: boxOfficeConfig.payoutFormula,
+      payoutFormula:
+        "min(max(0, revenueThresholdRupees - verifiedEligibleRevenueRupees), insuredLimitRupees)",
       deductible: "not_configured",
     },
     snapshot: {
@@ -673,6 +790,8 @@ function createPolicySnapshot(application, premiumCalculation, reviewer, issuedA
       movieReleaseDate: application.release.theatricalDate,
       financial: financialSnapshot,
       acceptedRevenueStreams: structuredClone(acceptedRevenueStreams),
+      excludedRevenueStreams: structuredClone(excludedRevenueStreams),
+      coverageSummary,
       policyTerms: {
         version: boxOfficeConfig.termsVersion,
         terms: structuredClone(boxOfficeConfig.terms),
@@ -680,18 +799,431 @@ function createPolicySnapshot(application, premiumCalculation, reviewer, issuedA
         exclusions: structuredClone(exclusionTerms),
       },
       billingRules: {
-        status: application.payment?.status ?? "not_configured",
-        installments: "not_configured",
-        paymentTerms: "not_configured",
+        status: "unpaid",
+        installments: "customer_selectable",
+        paymentTerms: `Full premium due by release date plus ${boxOfficeConfig.billing.premiumDueDaysAfterRelease} calendar days.`,
       },
       claimRules: {
         status: "human_review_required",
         coverageTrigger: boxOfficeConfig.coverageTrigger,
-        payoutFormula: boxOfficeConfig.payoutFormula,
+        payoutFormula:
+          "min(max(0, revenueThresholdRupees - verifiedEligibleRevenueRupees), insuredLimitRupees)",
         deductible: "not_configured",
       },
     },
   };
+  policy.document = {
+    version: "policy-document-v1",
+    generatedAt: issuedAt,
+    fileName: `${policyNumber}.pdf`,
+    documentReference: `policy:${policyNumber}:policy-document-v1`,
+  };
+  policy.document.sourceHash = createHash("sha256")
+    .update(JSON.stringify({
+      policyNumber: policy.policyNumber,
+      issuedAt: policy.issuedAt,
+      financialSnapshot: policy.financialSnapshot,
+      policyTerms: policy.policyTerms,
+      claimRules: policy.claimRules,
+      acceptedRevenueStreams: policy.acceptedRevenueStreams,
+      excludedRevenueStreams: policy.excludedRevenueStreams,
+      applicationId: application.id,
+      applicant: application.applicant,
+      film: application.film,
+      release: application.release,
+    }))
+    .digest("hex");
+  return policy;
+}
+
+function createBillingAccount(policy, plan = null, installmentCount = null) {
+  const totalPremiumRupees =
+    policy.financialSnapshot?.totalPremiumRupees ?? policy.premiumRupees;
+  const account = {
+    status: "unpaid",
+    plan: null,
+    installmentCount: 0,
+    totalPremiumRupees,
+    paidAmountRupees: 0,
+    remainingBalanceRupees: totalPremiumRupees,
+    dueDate: null,
+    installments: [],
+    payments: [],
+    invoices: [],
+    updatedAt: null,
+  };
+  if (plan) {
+    const schedule = createBillingSchedule(
+      totalPremiumRupees,
+      policy.movieReleaseDate,
+      { plan, installmentCount: installmentCount ?? boxOfficeConfig.billing.defaultInstallmentCount },
+    );
+    return {
+      ...account,
+      ...schedule,
+      remainingBalanceRupees: totalPremiumRupees,
+    };
+  }
+  return account;
+}
+
+function updateBillingStatus(billing) {
+  const paidAmountRupees = (billing.payments ?? []).reduce(
+    (total, payment) => total + payment.amountRupees,
+    0,
+  );
+  billing.paidAmountRupees = paidAmountRupees;
+  billing.remainingBalanceRupees =
+    billing.totalPremiumRupees - paidAmountRupees;
+  billing.status =
+    billing.remainingBalanceRupees === 0
+      ? "paid"
+      : billing.paidAmountRupees > 0
+        ? "partially_paid"
+        : "unpaid";
+  for (const installment of billing.installments) {
+    installment.status =
+      installment.paidAmountRupees >= installment.amountRupees
+        ? "paid"
+        : installment.paidAmountRupees > 0
+          ? "partially_paid"
+          : "unpaid";
+  }
+}
+
+async function withPaymentLock(applicationId, operation) {
+  const previous = paymentLocks.get(applicationId) ?? Promise.resolve();
+  let release;
+  const current = new Promise((resolve) => {
+    release = resolve;
+  });
+  paymentLocks.set(applicationId, current);
+  await previous;
+  try {
+    return await operation();
+  } finally {
+    release();
+    if (paymentLocks.get(applicationId) === current) {
+      paymentLocks.delete(applicationId);
+    }
+  }
+}
+
+function nextInvoiceNumber() {
+  const year = new Date().getUTCFullYear();
+  const numbers = store.boxOfficeApplications.flatMap((application) =>
+    application.policy?.billing?.invoices ?? [],
+  ).map((invoice) => {
+    const match = String(invoice.invoiceNumber ?? "").match(/^CS-INV-\d{4}-(\d+)$/);
+    return match ? Number(match[1]) : 0;
+  });
+  const sequence = Math.max(0, ...numbers) + 1;
+  return `CS-INV-${year}-${String(sequence).padStart(4, "0")}`;
+}
+
+function createInvoice(application, user, payment, paidBeforePayment, remainingBalance) {
+  const policy = application.policy;
+  const financial = policy.financialSnapshot ?? {};
+  return {
+    id: `INV-${randomUUID()}`,
+    invoiceNumber: nextInvoiceNumber(),
+    customerId: user.id,
+    customerName: application.applicant?.name ?? user.name ?? "",
+    customerEmail: application.applicant?.email ?? user.email ?? "",
+    applicationId: application.id,
+    policyNumber: policy.policyNumber ?? policy.id,
+    filmTitle: application.film?.title ?? "",
+    paymentId: payment.id,
+    paymentReference: payment.paymentReference,
+    invoiceDate: payment.paidAt,
+    paymentDate: payment.paidAt,
+    amountRupees: payment.amountRupees,
+    currency: financial.currency ?? policy.currency ?? "INR",
+    totalPremiumRupees: financial.totalPremiumRupees ?? policy.premiumRupees,
+    paidBeforePaymentRupees: paidBeforePayment,
+    remainingBalanceRupees: remainingBalance,
+    paymentStatus: "paid",
+    simulated: true,
+    note: "Simulated payment in an academic prototype; this invoice is not proof of real insurance coverage.",
+  };
+}
+
+async function invoicePdf(invoice) {
+  const document = await PDFDocument.create();
+  const page = document.addPage([612, 792]);
+  const regular = await document.embedFont(StandardFonts.Helvetica);
+  const bold = await document.embedFont(StandardFonts.HelveticaBold);
+  const navy = rgb(0.06, 0.13, 0.22);
+  const coral = rgb(0.82, 0.25, 0.20);
+  const text = (value) => String(value ?? "Not recorded");
+  const money = (value) => `${invoice.currency} ${Number.isSafeInteger(value) ? value.toLocaleString("en-IN") : "Not recorded"}`;
+  page.drawText("CineShield", { x: 54, y: 730, size: 25, font: bold, color: navy });
+  page.drawText("BOX OFFICE COLLECTION INSURANCE", { x: 56, y: 708, size: 9, font: bold, color: coral });
+  page.drawText("PAYMENT INVOICE", { x: 400, y: 730, size: 14, font: bold, color: navy });
+  page.drawText(text(invoice.invoiceNumber), { x: 400, y: 710, size: 10, font: regular, color: navy });
+  page.drawLine({ start: { x: 54, y: 685 }, end: { x: 558, y: 685 }, thickness: 1, color: rgb(0.85, 0.86, 0.86) });
+  let y = 650;
+  const row = (label, value) => {
+    page.drawText(label, { x: 60, y, size: 10, font: bold, color: navy });
+    page.drawText(text(value), { x: 235, y, size: 10, font: regular, color: navy });
+    y -= 25;
+  };
+  row("Invoice date", new Date(invoice.invoiceDate).toLocaleDateString("en-GB"));
+  row("Customer", `${invoice.customerName} (${invoice.customerEmail})`);
+  row("Policy number", invoice.policyNumber);
+  row("Film title", invoice.filmTitle);
+  row("Payment reference", invoice.paymentReference);
+  row("Payment date", new Date(invoice.paymentDate).toLocaleDateString("en-GB"));
+  y -= 12;
+  page.drawText("PAYMENT SUMMARY", { x: 54, y, size: 12, font: bold, color: coral });
+  y -= 30;
+  row("Payment amount", money(invoice.amountRupees));
+  row("Total policy premium", money(invoice.totalPremiumRupees));
+  row("Paid before payment", money(invoice.paidBeforePaymentRupees));
+  row("Remaining balance", money(invoice.remainingBalanceRupees));
+  row("Payment status", invoice.paymentStatus);
+  page.drawLine({ start: { x: 54, y: 385 }, end: { x: 558, y: 385 }, thickness: 1, color: rgb(0.85, 0.86, 0.86) });
+  page.drawText("Important prototype notice", { x: 54, y: 350, size: 11, font: bold, color: navy });
+  page.drawText("This is a simulated payment in an academic prototype.", { x: 54, y: 326, size: 10, font: regular, color: navy });
+  page.drawText("It does not represent a real payment, invoice for tax purposes, or insurance coverage.", { x: 54, y: 308, size: 10, font: regular, color: navy });
+  page.drawText("CineShield · Box Office Collection Insurance academic prototype", { x: 54, y: 70, size: 9, font: regular, color: rgb(0.35, 0.38, 0.42) });
+  return document.save();
+}
+
+function settlementDocumentForClaim(application, claim, reviewerId) {
+  const payoutAmountRupees = claim.payout?.amountRupees;
+  if (
+    claim.settlementDocument &&
+    claim.settlementDocument.payoutAmountRupees === payoutAmountRupees
+  ) {
+    return claim.settlementDocument;
+  }
+  const generatedAt = new Date().toISOString();
+  return {
+    documentReference: `SETTLEMENT-${claim.id}`,
+    fileName: `${claim.id}-settlement-statement.pdf`,
+    contentType: "application/pdf",
+    generatedAt,
+    generatedBy: reviewerId,
+    version: (claim.settlementDocument?.version ?? 0) + 1,
+    payoutAmountRupees,
+    claimId: claim.id,
+    policyNumber:
+      application.policy?.policyNumber ??
+      application.policy?.number ??
+      application.policy?.id ??
+      "Policy number not provided",
+  };
+}
+
+async function settlementPdf(application, claim) {
+  const document = await PDFDocument.create();
+  const policyNumber =
+    application.policy?.policyNumber ??
+    application.policy?.number ??
+    application.policy?.id ??
+    "Policy number not provided";
+  const financial = application.policy?.financialSnapshot ??
+    application.policy?.snapshot?.financial ??
+    {};
+  const currency = financial.currency ?? application.policy?.currency ?? "INR";
+  const claimant = application.applicant?.name ??
+    application.applicant?.company ??
+    "Customer not provided";
+  const decisionEvent = [...(claim.statusHistory ?? [])]
+    .reverse()
+    .find(({ status }) => status === "paid");
+  const approvedEvent = [...(claim.statusHistory ?? [])]
+    .reverse()
+    .find(({ status }) => status === "approved");
+  const decisionDate = claim.payout?.paidAt ?? decisionEvent?.occurredAt;
+  const reviewerReason =
+    decisionEvent?.reason ??
+    approvedEvent?.reason ??
+    claim.decision?.explanation ??
+    "Not recorded";
+  const regular = await document.embedFont(StandardFonts.Helvetica);
+  const bold = await document.embedFont(StandardFonts.HelveticaBold);
+  const navy = rgb(0.06, 0.13, 0.22);
+  const coral = rgb(0.82, 0.25, 0.20);
+  const muted = rgb(0.35, 0.38, 0.42);
+  const wrap = (value, max = 88) => {
+    const words = String(value ?? "Not recorded").split(/\s+/);
+    const lines = [];
+    let line = "";
+    for (const word of words) {
+      if (`${line} ${word}`.trim().length > max && line) {
+        lines.push(line);
+        line = word;
+      } else {
+        line = `${line} ${word}`.trim();
+      }
+    }
+    if (line) lines.push(line);
+    return lines;
+  };
+  const text = (value) => String(value ?? "Not recorded");
+  const money = (value) =>
+    Number.isFinite(value) && value >= 0 ? `${currency} ${value.toLocaleString("en-IN")}` : "Not recorded";
+  const page = document.addPage([612, 792]);
+  page.drawText("CineShield", { x: 54, y: 730, size: 25, font: bold, color: navy });
+  page.drawText("BOX OFFICE COLLECTION INSURANCE", { x: 56, y: 708, size: 9, font: bold, color: coral });
+  page.drawText("CLAIM SETTLEMENT STATEMENT", { x: 315, y: 730, size: 13, font: bold, color: navy });
+  page.drawText(text(claim.settlementDocument?.documentReference), { x: 315, y: 710, size: 9, font: regular, color: navy });
+  page.drawLine({ start: { x: 54, y: 685 }, end: { x: 558, y: 685 }, thickness: 1, color: rgb(0.85, 0.86, 0.86) });
+  let y = 650;
+  const row = (label, value) => {
+    for (const line of wrap(`${label}: ${text(value)}`, 86)) {
+      page.drawText(line, { x: 60, y, size: 10, font: regular, color: navy });
+      y -= 17;
+    }
+    y -= 7;
+  };
+  row("Claim ID", claim.id);
+  row("Policy number", policyNumber);
+  row("Production / movie", application.film?.title ?? "Untitled film");
+  row("Claimant", claimant);
+  row("Incident date", claim.incidentDate);
+  row("Claim decision date", decisionDate);
+  row("Approved / simulated payout", money(claim.payout?.amountRupees));
+  row("Currency", currency);
+  row("Simulated payout reference", claim.payout?.reference);
+  row("Reviewer decision / reason", reviewerReason);
+  y -= 8;
+  page.drawText("IMPORTANT PROTOTYPE DISCLAIMER", { x: 54, y, size: 11, font: bold, color: coral });
+  y -= 24;
+  for (const line of wrap("Academic prototype only. This is a simulated payout; no real insurance payment was made.", 86)) {
+    page.drawText(line, { x: 60, y, size: 10, font: regular, color: navy });
+    y -= 17;
+  }
+  page.drawText("CineShield · Box Office Collection Insurance academic prototype", {
+    x: 54,
+    y: 70,
+    size: 9,
+    font: regular,
+    color: muted,
+  });
+  return document.save();
+}
+
+function policyDocumentText(policy, application) {
+  const financial = policy.financialSnapshot ?? policy.snapshot?.financial ?? {};
+  const terms = policy.policyTerms ?? policy.snapshot?.policyTerms ?? {};
+  const claimRules = policy.claimRules ?? policy.snapshot?.claimRules ?? {};
+  const billingRules = policy.billingRules ?? policy.snapshot?.billingRules ?? {};
+  const streams = policy.acceptedRevenueStreams ?? policy.snapshot?.acceptedRevenueStreams ?? [];
+  const excludedStreams = policy.excludedRevenueStreams ?? policy.snapshot?.excludedRevenueStreams ?? [];
+  const applicant = application.applicant ?? {};
+  const film = application.film ?? {};
+  const lines = [
+    ["Policy number", policy.policyNumber ?? policy.id],
+    ["Policy issue date", policy.issuedAt],
+    ["Policy status", policy.status],
+    ["Terms version", terms.version],
+    ["Policyholder", applicant.name],
+    ["Company", applicant.company],
+    ["Email", applicant.email],
+    ["Movie / production", film.title],
+    ["Production type", film.type],
+    ["Genre", film.genre],
+    ["Language", film.language],
+    ["Territory", film.territory],
+    ["Production budget", financial.approvedProductionBudgetRupees == null ? null : `${financial.currency ?? "INR"} ${financial.approvedProductionBudgetRupees.toLocaleString("en-IN")}`],
+    ["Movie release date", policy.movieReleaseDate],
+    ["Insured limit", financial.insuredLimitRupees == null ? null : `${financial.currency ?? "INR"} ${financial.insuredLimitRupees.toLocaleString("en-IN")}`],
+    ["Base premium", financial.basePremiumRupees == null ? null : `${financial.currency ?? "INR"} ${financial.basePremiumRupees.toLocaleString("en-IN")}`],
+    ["Risk loading", financial.riskLoadingPremiumRupees == null ? null : `${financial.currency ?? "INR"} ${financial.riskLoadingPremiumRupees.toLocaleString("en-IN")}`],
+    ["Total premium", financial.totalPremiumRupees == null ? null : `${financial.currency ?? "INR"} ${financial.totalPremiumRupees.toLocaleString("en-IN")}`],
+    ["Deductible", claimRules.deductible],
+    ["Payment status", policy.billing?.status ?? "unpaid"],
+    ["Payment terms", billingRules.paymentTerms],
+    ["Coverage summary", policy.coverageSummary ?? (streams.length
+      ? `Only explicitly accepted revenue streams are included: ${streams.map(({ category }) => category).join(", ")}.`
+      : "No revenue streams are included.")],
+    ["Covered revenue streams", streams.length
+      ? streams.map((stream) => `${stream.category} (${stream.acceptedBasis ?? "reviewer accepted"}; ${stream.acceptedNetRevenueRupees ?? 0} ${stream.currency}; ${stream.territory})`).join("; ")
+      : "None"],
+    ["Excluded or unaccepted streams", excludedStreams.length
+      ? excludedStreams.map(({ category, status }) => `${category} (${status})`).join("; ")
+      : "None recorded"],
+    ["Revenue eligibility", claimRules.eligibleRevenueBasis],
+    ["Claim trigger", claimRules.coverageTrigger],
+    ["Payout calculation", claimRules.payoutFormula],
+    ["Maximum payout", financial.insuredLimitRupees == null ? null : `${financial.currency ?? "INR"} ${financial.insuredLimitRupees.toLocaleString("en-IN")}`],
+    ["Claim evidence requirements", (claimRules.claimSteps ?? []).join(" ")],
+    ["Customer responsibilities", (claimRules.customerResponsibilities ?? []).join(" ")],
+    ["Responsibilities and conditions", (terms.terms ?? []).map((term) => `${term.heading}: ${term.text}`).join(" ")],
+    ["Exclusions", (terms.exclusions ?? []).map((term) => `${term.heading}: ${term.text}`).join(" ")],
+  ];
+  return lines.filter(([, value]) => value !== null && value !== undefined && String(value).trim() !== "");
+}
+
+async function policyPdf(policy, application) {
+  const document = await PDFDocument.create();
+  document.setTitle(`CineShield Policy ${policy.policyNumber ?? policy.id}`);
+  document.setSubject("CineShield academic policy document");
+  const regular = await document.embedFont(StandardFonts.Helvetica);
+  const bold = await document.embedFont(StandardFonts.HelveticaBold);
+  const navy = rgb(0.06, 0.13, 0.22);
+  const coral = rgb(0.82, 0.25, 0.20);
+  const wrap = (value, max = 92) => {
+    const words = String(value).split(/\s+/);
+    const result = [];
+    let line = "";
+    for (const word of words) {
+      if (`${line} ${word}`.trim().length > max && line) {
+        result.push(line);
+        line = word;
+      } else {
+        line = `${line} ${word}`.trim();
+      }
+    }
+    if (line) result.push(line);
+    return result;
+  };
+  let page;
+  let y;
+  const newPage = () => {
+    page = document.addPage([612, 792]);
+    y = 735;
+    page.drawText("CineShield", { x: 54, y, size: 25, font: bold, color: navy });
+    page.drawText("BOX OFFICE COLLECTION INSURANCE", { x: 56, y: y - 22, size: 9, font: bold, color: coral });
+    y -= 62;
+  };
+  const ensureSpace = (height = 30) => {
+    if (y < height + 55) newPage();
+  };
+  const heading = (value) => {
+    ensureSpace(35);
+    page.drawText(value, { x: 54, y, size: 13, font: bold, color: coral });
+    y -= 23;
+  };
+  const paragraph = (label, value) => {
+    for (const line of wrap(`${label}: ${value}`)) {
+      ensureSpace(18);
+      page.drawText(line, { x: 60, y, size: 9, font: regular, color: navy });
+      y -= 14;
+    }
+    y -= 4;
+  };
+  newPage();
+  heading("POLICY DOCUMENT");
+  paragraph("Document reference", policy.document?.documentReference ?? `policy:${policy.policyNumber}`);
+  heading("Policy identification");
+  for (const [label, value] of policyDocumentText(policy, application).slice(0, 4)) paragraph(label, value);
+  heading("Customer and production");
+  for (const [label, value] of policyDocumentText(policy, application).slice(4, 14)) paragraph(label, value);
+  heading("Financial details and coverage");
+  for (const [label, value] of policyDocumentText(policy, application).slice(14)) paragraph(label, value);
+  ensureSpace(70);
+  page.drawText("Academic prototype disclaimer", { x: 54, y, size: 11, font: bold, color: navy });
+  y -= 20;
+  for (const line of wrap("CineShield is an academic insurance prototype. This policy document does not provide real insurance coverage, real financial protection, or evidence of a real insurance contract.")) {
+    ensureSpace(18);
+    page.drawText(line, { x: 60, y, size: 9, font: regular, color: navy });
+    y -= 14;
+  }
+  return document.save();
 }
 
 function policyIsIssued(policy, recordStatus) {
@@ -700,6 +1232,24 @@ function policyIsIssued(policy, recordStatus) {
     ["issued", "active", "policy_issued"].includes(policy.status) &&
     ["policy_issued", "active"].includes(recordStatus),
   );
+}
+
+function policyDocumentSourceHash(policy, application) {
+  return createHash("sha256")
+    .update(JSON.stringify({
+      policyNumber: policy.policyNumber,
+      issuedAt: policy.issuedAt,
+      financialSnapshot: policy.financialSnapshot,
+      policyTerms: policy.policyTerms,
+      claimRules: policy.claimRules,
+      acceptedRevenueStreams: policy.acceptedRevenueStreams,
+      excludedRevenueStreams: policy.excludedRevenueStreams,
+      applicationId: application.id,
+      applicant: application.applicant,
+      film: application.film,
+      release: application.release,
+    }))
+    .digest("hex");
 }
 
 function getCustomerPolicies(applications, quotes) {
@@ -769,7 +1319,7 @@ function customerDashboard(user) {
     (application.claims ?? []).map((claim) => {
       const { submittedBy, statusHistory = [], ...customerClaim } = claim;
       return {
-        ...customerClaim,
+        ...publicClaim(application, customerClaim),
         statusHistory: statusHistory.map(({ actorId, ...event }) => event),
         applicationId: application.id,
         projectName: application.film.title,
@@ -783,37 +1333,12 @@ function customerDashboard(user) {
   );
   const billing = [];
   for (const application of applications) {
-    const records = [
-      application.policy?.billing,
-      ...(Array.isArray(application.policy?.billingHistory)
-        ? application.policy.billingHistory
-        : []),
-      application.payment?.status !== "not_configured"
-        ? application.payment
-        : null,
-    ];
-    for (const payment of records.filter(Boolean)) {
+    for (const invoice of application.policy?.billing?.invoices ?? []) {
       billing.push({
-        ...payment,
+        ...invoice,
         applicationId: application.id,
         product: "box_office",
         projectName: application.film.title,
-      });
-    }
-  }
-  for (const quote of quotes) {
-    const records = [
-      quote.policy?.billing,
-      ...(Array.isArray(quote.policy?.billingHistory)
-        ? quote.policy.billingHistory
-        : []),
-    ];
-    for (const payment of records.filter(Boolean)) {
-      billing.push({
-        ...payment,
-        quoteId: quote.id,
-        product: "production",
-        projectName: quote.inputs.productionTitle,
       });
     }
   }
@@ -894,11 +1419,11 @@ function customerDashboard(user) {
     }
   }
   for (const payment of billing) {
-    if (!payment.updatedAt && !payment.settledAt) continue;
+    if (!payment.paymentDate) continue;
     activity.push({
-      id: `${payment.invoiceNumber ?? payment.applicationId ?? payment.quoteId}-payment-${payment.updatedAt ?? payment.settledAt}`,
-      description: `Payment status updated: ${String(payment.status).replaceAll("_", " ")}`,
-      occurredAt: payment.updatedAt ?? payment.settledAt,
+      id: `${payment.invoiceNumber}-${payment.paymentDate}`,
+      description: "Payment invoice recorded",
+      occurredAt: payment.paymentDate,
       applicationId: payment.applicationId,
       quoteId: payment.quoteId,
       projectName: payment.projectName,
@@ -908,6 +1433,8 @@ function customerDashboard(user) {
     /submitted|requested|issued|payment status|claim status|reviewer decision/i.test(description),
   );
   const openClaimStatuses = new Set([
+    "pending_review",
+    "eligible",
     "submitted",
     "under_review",
     "more_information_required",
@@ -1267,12 +1794,9 @@ function recordApplicationReviewDecision(application, reviewer, decision, reason
       { status: 422 },
     );
   }
-  if (
-    application.policy ||
-    ["withdrawn", "declined"].includes(application.status)
-  ) {
+  if (application.policy) {
     throw Object.assign(
-      new Error("This application is closed or already has a policy record."),
+      new Error("This application already has a policy record."),
       { status: 409 },
     );
   }
@@ -1396,6 +1920,7 @@ async function routeRequest(request, response) {
         }
         return savedAssessment;
       },
+      historicalFilmEnabled: storageMode === "mongodb",
     })
   ) {
     return;
@@ -1406,6 +1931,7 @@ async function routeRequest(request, response) {
       readJson,
       authorizeCreate: (filmRequest, filmResponse) =>
         Boolean(requireUnderwriter(filmRequest, filmResponse)),
+      enabled: storageMode === "mongodb",
     })
   ) {
     return;
@@ -1459,6 +1985,428 @@ async function routeRequest(request, response) {
       return;
     }
     sendJson(response, 200, customerDashboard(user));
+    return;
+  }
+  const settlementPdfMatch = path.match(
+    /^\/api\/box-office\/applications\/([^/]+)\/claims\/([^/]+)\/settlement-statement\/pdf$/,
+  );
+  if (settlementPdfMatch && request.method === "GET") {
+    const user = currentUser(request);
+    if (!user) {
+      sendJson(response, 401, { error: "Sign in to download claim settlement statements." });
+      return;
+    }
+    const application = store.boxOfficeApplications.find(
+      (candidate) =>
+        candidate.id === decodeURIComponent(settlementPdfMatch[1]) &&
+        candidate.ownerId === user.id,
+    );
+    const claim = application?.claims?.find(
+      (candidate) => candidate.id === decodeURIComponent(settlementPdfMatch[2]),
+    );
+    if (!application || !claim || claim.status !== "paid") {
+      sendJson(response, 404, { error: "Paid claim settlement statement not found." });
+      return;
+    }
+    try {
+      claim.settlementDocument = settlementDocumentForClaim(application, claim, user.id);
+      application.updatedAt = claim.settlementDocument.generatedAt;
+      await persistStore();
+      const pdf = await settlementPdf(application, claim);
+      response.writeHead(200, {
+        "Cache-Control": "no-store",
+        "Content-Type": "application/pdf",
+        "Content-Disposition": `attachment; filename="${claim.settlementDocument.fileName}"`,
+        "Content-Length": pdf.length,
+        "X-Content-Type-Options": "nosniff",
+      });
+      response.end(Buffer.from(pdf));
+    } catch (error) {
+      console.error("Claim settlement PDF generation failed.", error);
+      sendJson(response, 500, { error: "Claim settlement statement could not be generated." });
+    }
+    return;
+  }
+  const invoicePdfMatch = path.match(
+    /^\/api\/box-office\/applications\/([^/]+)\/billing\/invoices\/([^/]+)\/pdf$/,
+  );
+  const policyPdfMatch = path.match(
+    /^\/api\/box-office\/applications\/([^/]+)\/policy\/pdf$/,
+  );
+  if (policyPdfMatch && request.method === "GET") {
+    const user = currentUser(request);
+    if (!user) {
+      sendJson(response, 401, { error: "Sign in to download policy documents." });
+      return;
+    }
+    const applicationId = decodeURIComponent(policyPdfMatch[1]);
+    const application = store.boxOfficeApplications.find(
+      (candidate) => candidate.id === applicationId,
+    );
+    if (
+      !application ||
+      (!isUnderwriter(user) && application.ownerId !== user.id) ||
+      !policyIsIssued(application.policy, application.status)
+    ) {
+      sendJson(response, 404, { error: "Issued policy document not found." });
+      return;
+    }
+    try {
+      const policy = application.policy;
+      const sourceHash = policyDocumentSourceHash(policy, application);
+      if (!policy.document || policy.document.sourceHash !== sourceHash) {
+        const previousDocument = policy.document;
+        const versionNumber = previousDocument
+          ? Number(previousDocument.version?.match(/v(\d+)$/)?.[1] ?? 1) + 1
+          : 1;
+        if (previousDocument) {
+          policy.documentVersions = [
+            ...(policy.documentVersions ?? []),
+            previousDocument,
+          ];
+        }
+        const documentVersion = `policy-document-v${versionNumber}`;
+        policy.document = {
+          version: documentVersion,
+          generatedAt: new Date().toISOString(),
+          fileName: `${policy.policyNumber ?? policy.id}.pdf`,
+          documentReference: `policy:${policy.policyNumber ?? policy.id}:${documentVersion}`,
+          sourceHash,
+        };
+        application.updatedAt = policy.document.generatedAt;
+        await persistStore();
+      }
+      const pdf = await policyPdf(policy, application);
+      response.writeHead(200, {
+        "Cache-Control": "no-store",
+        "Content-Type": "application/pdf",
+        "Content-Disposition": `attachment; filename="${policy.document.fileName}"`,
+        "Content-Length": pdf.length,
+        "X-Content-Type-Options": "nosniff",
+      });
+      response.end(Buffer.from(pdf));
+    } catch (error) {
+      console.error("Policy PDF generation failed.", {
+        applicationId,
+        error: error.message,
+      });
+      sendJson(response, 500, { error: "Policy PDF could not be generated." });
+    }
+    return;
+  }
+  const invoiceRepairMatch = path.match(
+    /^\/api\/box-office\/applications\/([^/]+)\/billing\/invoices\/([^/]+)$/,
+  );
+  if (invoiceRepairMatch && request.method === "POST") {
+    const user = currentUser(request);
+    if (!user) {
+      sendJson(response, 401, { error: "Sign in to generate invoices." });
+      return;
+    }
+    const applicationId = decodeURIComponent(invoiceRepairMatch[1]);
+    const paymentIdentifier = decodeURIComponent(invoiceRepairMatch[2]);
+    let body;
+    try {
+      body = await readJson(request);
+    } catch (error) {
+      sendJson(response, error.status ?? 400, { error: error.message });
+      return;
+    }
+    const requestedPaymentIdentifier =
+      typeof body?.paymentId === "string" && body.paymentId.trim()
+        ? body.paymentId.trim()
+        : typeof body?.paymentReference === "string" && body.paymentReference.trim()
+          ? body.paymentReference.trim()
+          : paymentIdentifier;
+    const application = store.boxOfficeApplications.find(
+      (candidate) => candidate.id === applicationId && candidate.ownerId === user.id,
+    );
+    const billing = application?.policy?.billing;
+    let persistedPayment = null;
+    if (
+      storageMode === "mongodb" &&
+      mongoose.connection.readyState === 1 &&
+      !shouldUseJsonTestStore()
+    ) {
+      try {
+        persistedPayment = await Payment.findOne({
+          $or: [
+            { legacyId: requestedPaymentIdentifier },
+            { paymentReference: requestedPaymentIdentifier },
+          ],
+          applicationLegacyId: applicationId,
+        }).lean();
+      } catch (error) {
+        console.error("Invoice payment lookup failed.", {
+          applicationId,
+          paymentIdentifier: requestedPaymentIdentifier,
+          error: error.message,
+        });
+        sendJson(response, 500, { error: "Invoice could not be generated." });
+        return;
+      }
+    }
+    const payment =
+      billing?.payments?.find(
+        ({ id, paymentReference }) =>
+          id === requestedPaymentIdentifier ||
+          paymentReference === requestedPaymentIdentifier ||
+          id === persistedPayment?.legacyId,
+      ) ?? persistedPayment?.payload;
+    if (!application || !billing || !payment) {
+      sendJson(response, 404, { error: "Payment record not found." });
+      return;
+    }
+    billing.invoices ??= [];
+    let existing = billing.invoices.find(
+      ({ paymentId: linkedPaymentId }) => linkedPaymentId === payment.id,
+    );
+    if (!existing && persistedPayment) {
+      try {
+        existing = await Invoice.findOne({
+          paymentLegacyId: persistedPayment.legacyId,
+        }).lean();
+      } catch (error) {
+        console.error("Invoice lookup failed.", {
+          applicationId,
+          paymentIdentifier: requestedPaymentIdentifier,
+          error: error.message,
+        });
+        sendJson(response, 500, { error: "Invoice could not be generated." });
+        return;
+      }
+    }
+    if (existing) {
+      const invoice = existing.payload ?? existing;
+      if (!billing.invoices.some(({ id }) => id === invoice.id)) {
+        billing.invoices.push(invoice);
+      }
+      sendJson(response, 200, { invoice, alreadyExists: true });
+      return;
+    }
+    try {
+      const invoice = createInvoice(
+        application,
+        user,
+        payment,
+        Math.max(0, billing.paidAmountRupees - payment.amountRupees),
+        billing.remainingBalanceRupees,
+      );
+      billing.invoices.push(invoice);
+      application.updatedAt = new Date().toISOString();
+      await persistStore();
+      sendJson(response, 201, { invoice });
+    } catch (error) {
+      console.error("Invoice generation failed.", {
+        applicationId,
+        paymentIdentifier: requestedPaymentIdentifier,
+        error: error.message,
+      });
+      sendJson(response, 500, { error: "Invoice could not be generated." });
+    }
+    return;
+  }
+  if (invoicePdfMatch && request.method === "GET") {
+    const user = currentUser(request);
+    if (!user) {
+      sendJson(response, 401, { error: "Sign in to download invoices." });
+      return;
+    }
+    const applicationId = decodeURIComponent(invoicePdfMatch[1]);
+    const invoiceId = decodeURIComponent(invoicePdfMatch[2]);
+    const application = store.boxOfficeApplications.find(
+      (candidate) => candidate.id === applicationId && candidate.ownerId === user.id,
+    );
+    const invoice = application?.policy?.billing?.invoices?.find(({ id }) => id === invoiceId);
+    if (!invoice) {
+      sendJson(response, 404, { error: "Invoice not found." });
+      return;
+    }
+    try {
+      const pdf = await invoicePdf(invoice);
+      response.writeHead(200, {
+        "Cache-Control": "no-store",
+        "Content-Type": "application/pdf",
+        "Content-Disposition": `attachment; filename="${invoice.invoiceNumber}.pdf"`,
+        "Content-Length": pdf.length,
+        "X-Content-Type-Options": "nosniff",
+      });
+      response.end(Buffer.from(pdf));
+    } catch (error) {
+      console.error("Invoice PDF generation failed.", error);
+      sendJson(response, 500, { error: "Invoice PDF could not be generated." });
+    }
+    return;
+  }
+  const billingMatch = path.match(
+    /^\/api\/box-office\/applications\/([^/]+)\/billing(?:\/(plan|payments))?$/,
+  );
+  if (billingMatch && ["GET", "POST"].includes(request.method)) {
+    const user = currentUser(request);
+    if (!user) {
+      sendJson(response, 401, { error: "Sign in to access policy billing." });
+      return;
+    }
+    const id = decodeURIComponent(billingMatch[1]);
+    const application = store.boxOfficeApplications.find(
+      (candidate) => candidate.id === id && candidate.ownerId === user.id,
+    );
+    if (!application || !policyIsIssued(application.policy, application.status)) {
+      sendJson(response, 404, { error: "Issued Box Office policy not found." });
+      return;
+    }
+    application.policy.billing ??= createBillingAccount(application.policy);
+    application.policy.billing.invoices ??= [];
+    application.payment = application.policy.billing;
+    const action = billingMatch[2];
+    if (request.method === "GET" && !action) {
+      sendJson(response, 200, { billing: application.policy.billing });
+      return;
+    }
+    if (request.method !== "POST") {
+      sendJson(response, 404, { error: "Billing endpoint not found." });
+      return;
+    }
+    const body = await readJson(request);
+    if (!isJsonObject(body)) {
+      sendJson(response, 422, { error: "Billing request must be a JSON object." });
+      return;
+    }
+    if (action === "plan") {
+      if (application.policy.billing.payments.length > 0) {
+        sendJson(response, 409, { error: "The payment plan cannot change after payment has started." });
+        return;
+      }
+      const plan = body.plan;
+      const installmentCount = body.installmentCount;
+      if (plan !== "full" && plan !== "installments") {
+        sendJson(response, 422, { error: "Select full payment or installments." });
+        return;
+      }
+      try {
+        const schedule = createBillingSchedule(
+          application.policy.billing.totalPremiumRupees,
+          application.policy.movieReleaseDate,
+          {
+            plan,
+            installmentCount:
+              installmentCount ?? boxOfficeConfig.billing.defaultInstallmentCount,
+          },
+        );
+        application.policy.billing = {
+          ...application.policy.billing,
+          ...schedule,
+          paidAmountRupees: 0,
+          remainingBalanceRupees: application.policy.billing.totalPremiumRupees,
+          payments: [],
+          updatedAt: new Date().toISOString(),
+        };
+        application.payment = application.policy.billing;
+        application.auditEvents = appendAuditEvent(
+          application,
+          "billing_plan_selected",
+          user.id,
+          { plan, installmentCount: schedule.installmentCount, dueDate: schedule.dueDate },
+        );
+        application.updatedAt = application.policy.billing.updatedAt;
+        await persistStore();
+        sendJson(response, 200, { billing: application.policy.billing });
+      } catch (error) {
+        sendJson(response, error.status ?? 422, { error: error.message });
+      }
+      return;
+    }
+    if (action === "payments") {
+      await withPaymentLock(id, async () => {
+        const billing = application.policy.billing;
+        if (!billing.plan || !billing.installments.length) {
+          sendJson(response, 409, { error: "Select a payment plan before making a payment." });
+          return;
+        }
+        updateBillingStatus(billing);
+        if (
+          typeof body.paymentReference !== "string" ||
+          body.paymentReference.trim().length < 3 ||
+          body.paymentReference.length > 120
+        ) {
+          sendJson(response, 422, { error: "Provide a unique simulated payment reference." });
+          return;
+        }
+        const paymentReference = body.paymentReference.trim();
+        if (billing.payments.some(({ paymentReference: existing }) => existing === paymentReference)) {
+          sendJson(response, 409, { error: "This simulated payment has already been processed." });
+          return;
+        }
+        const remainingBalanceRupees = billing.remainingBalanceRupees;
+        if (
+          !Number.isSafeInteger(body.amountRupees) ||
+          body.amountRupees <= 0 ||
+          remainingBalanceRupees <= 0 ||
+          body.amountRupees > remainingBalanceRupees ||
+          (billing.plan === "full" && body.amountRupees !== remainingBalanceRupees)
+        ) {
+          sendJson(response, 422, {
+            error:
+              remainingBalanceRupees <= 0
+                ? "This policy is already fully paid."
+                : billing.plan === "full"
+                  ? "Full payment must settle the remaining balance in one simulated payment."
+                  : "Payment amount must be positive and no greater than the remaining balance.",
+          });
+          return;
+        }
+        let remainingPayment = body.amountRupees;
+        const allocations = [];
+        for (const installment of billing.installments) {
+          const remainingInstallment = installment.amountRupees - installment.paidAmountRupees;
+          if (remainingInstallment <= 0) continue;
+          const allocation = Math.min(remainingPayment, remainingInstallment);
+          installment.paidAmountRupees += allocation;
+          installment.paymentId = paymentReference;
+          allocations.push({ installmentId: installment.id, amountRupees: allocation });
+          remainingPayment -= allocation;
+          if (remainingPayment === 0) break;
+        }
+        const paidAt = new Date().toISOString();
+        const payment = {
+          id: `PAY-${new Date().getUTCFullYear()}-${randomBytes(5).toString("hex").toUpperCase()}`,
+          paymentReference,
+          amountRupees: body.amountRupees,
+          paidAt,
+          allocations,
+          simulated: true,
+        };
+        const paidBeforePayment = billing.paidAmountRupees;
+        billing.payments.push(payment);
+        billing.updatedAt = paidAt;
+        updateBillingStatus(billing);
+        const invoice = createInvoice(
+          application,
+          user,
+          payment,
+          paidBeforePayment,
+          billing.remainingBalanceRupees,
+        );
+        billing.invoices.push(invoice);
+        application.auditEvents = appendAuditEvent(
+          application,
+          "payment_status_updated",
+          user.id,
+          {
+            paymentReference,
+            amountRupees: body.amountRupees,
+            paidAmountRupees: billing.paidAmountRupees,
+            remainingBalanceRupees: billing.remainingBalanceRupees,
+            status: billing.status,
+          },
+        );
+        application.updatedAt = paidAt;
+        await persistStore();
+        sendJson(response, 201, { billing, payment, invoice });
+      });
+      return;
+    }
+    sendJson(response, 404, { error: "Billing endpoint not found." });
     return;
   }
   if (request.method === "POST" && path === "/api/quotes/estimate") {
@@ -1776,6 +2724,21 @@ async function routeRequest(request, response) {
       sendJson(response, 422, { error: "Enter a valid incident date." });
       return;
     }
+    const eligibility = getClaimEligibility(
+      {
+        ...application.policy,
+        movieReleaseDate:
+          application.policy.movieReleaseDate ?? application.release?.theatricalDate,
+      },
+      body.incidentDate,
+    );
+    if (!eligibility.eligible) {
+      sendJson(response, 409, {
+        error: eligibility.reason,
+        eligibility,
+      });
+      return;
+    }
     if (
       typeof body.description !== "string" ||
       body.description.trim().length < 10 ||
@@ -1822,12 +2785,15 @@ async function routeRequest(request, response) {
       description: body.description.trim(),
       claimedAmountRupees: body.claimedAmountRupees ?? null,
       evidenceReferences: evidenceReferences.map((reference) => reference.trim()),
-      status: "submitted",
+      status: "pending_review",
       submittedAt,
       submittedBy: user.id,
       decision: null,
+      revenueEvidence: [],
+      payout: null,
+      calculation: null,
       statusHistory: [{
-        status: "submitted",
+        status: "pending_review",
         occurredAt: submittedAt,
         actorId: user.id,
         reason: "Claim submitted for authorized human review.",
@@ -1846,9 +2812,92 @@ async function routeRequest(request, response) {
     sendJson(response, 201, {
       claim,
       applicationId: application.id,
-      status: "submitted",
+      status: "pending_review",
+      eligibility,
       disclaimer: "Submission is not claim approval, coverage confirmation, or a payment decision.",
     });
+    return;
+  }
+  const claimEvidenceMatch = path.match(
+    /^\/api\/box-office\/applications\/([^/]+)\/claims\/([^/]+)\/revenue-evidence$/,
+  );
+  if (claimEvidenceMatch && request.method === "POST") {
+    const user = currentUser(request);
+    if (!user) {
+      sendJson(response, 401, { error: "Sign in to submit claim evidence." });
+      return;
+    }
+    const application = store.boxOfficeApplications.find(
+      (candidate) => candidate.id === decodeURIComponent(claimEvidenceMatch[1]) &&
+        candidate.ownerId === user.id,
+    );
+    const claim = application?.claims?.find(
+      (candidate) => candidate.id === decodeURIComponent(claimEvidenceMatch[2]),
+    );
+    if (!application || !claim) {
+      sendJson(response, 404, { error: "Claim not found." });
+      return;
+    }
+    if (claim.status === "paid") {
+      sendJson(response, 409, { error: "A paid claim cannot be reviewed again." });
+      return;
+    }
+    const body = await readJson(request);
+    if (!isJsonObject(body)) {
+      sendJson(response, 422, { error: "Revenue evidence must be a JSON object." });
+      return;
+    }
+    const acceptedStreams = policyAcceptedRevenueStreams(application);
+    if (!acceptedStreams.some((stream) => stream.id === body.policyRevenueStreamId)) {
+      sendJson(response, 422, { error: "Revenue evidence must reference a revenue stream accepted by the issued policy." });
+      return;
+    }
+    const evidence = {
+      id: randomUUID(),
+      policyRevenueStreamId: body.policyRevenueStreamId,
+      receiptId: typeof body.receiptId === "string" ? body.receiptId.trim() : "",
+      documentId: typeof body.documentId === "string" ? body.documentId.trim() : "",
+      category: body.category,
+      currency: body.currency,
+      territory: body.territory,
+      transactionDate: body.transactionDate ?? null,
+      counterparty: body.counterparty ?? "",
+      grossAmount: body.grossAmount,
+      producerShareAmount: body.producerShareAmount,
+      deductionsAmount: body.deductionsAmount,
+      evidenceReference: typeof body.evidenceReference === "string" ? body.evidenceReference.trim() : "",
+      reviewStatus: "pending",
+      reviewReason: null,
+      submittedAt: new Date().toISOString(),
+      submittedBy: user.id,
+    };
+    if (!evidence.receiptId && !evidence.documentId) {
+      sendJson(response, 422, { error: "Provide a receipt or document ID." });
+      return;
+    }
+    const duplicate = findDuplicateRevenueEvidence(claim.revenueEvidence ?? [], evidence);
+    if (duplicate) {
+      sendJson(response, 409, {
+        error: "This revenue duplicates evidence already submitted for the claim.",
+        duplicateOf: duplicate.id,
+        duplicateReason:
+          (duplicate.receiptId ?? duplicate.documentId) === (evidence.receiptId || evidence.documentId)
+            ? "duplicate_receipt_or_document_id"
+            : "economic_duplicate",
+      });
+      return;
+    }
+    claim.revenueEvidence ??= [];
+    claim.revenueEvidence.push(evidence);
+    claim.status = claim.status === "evidence_required" ? "under_review" : claim.status;
+    application.auditEvents = appendAuditEvent(application, "claim_revenue_evidence_submitted", user.id, {
+      claimId: claim.id,
+      evidenceId: evidence.id,
+      receiptId: evidence.receiptId || evidence.documentId,
+    });
+    application.updatedAt = evidence.submittedAt;
+    await persistStore();
+    sendJson(response, 201, { evidence, claim: publicClaim(application, claim) });
     return;
   }
   if (boxOfficeApplicationMatch && request.method === "GET") {
@@ -1894,6 +2943,178 @@ async function routeRequest(request, response) {
     sendJson(response, 200, {
       applications: awaitingReview.map(publicBoxOfficeApplication),
     });
+    return;
+  }
+  if (path === "/api/reviewer/box-office/claims" && request.method === "GET") {
+    const reviewer = requireUnderwriter(request, response);
+    if (!reviewer) return;
+    sendJson(response, 200, {
+      claims: store.boxOfficeApplications.flatMap((application) =>
+        (application.claims ?? []).map((claim) => ({
+          ...publicClaim(application, claim),
+          applicationId: application.id,
+          projectName: application.film?.title ?? "Untitled film",
+          policyNumber:
+            application.policy?.policyNumber ??
+            application.policy?.number ??
+            application.policy?.id ??
+            "Policy number not provided",
+          claimant:
+            application.applicant?.name ??
+            application.applicant?.company ??
+            "Customer not provided",
+          incidentDate: claim.incidentDate,
+          claimedAmountRupees: claim.claimedAmountRupees ?? null,
+          submittedAt: claim.submittedAt,
+          evidenceReferences: claim.evidenceReferences ?? [],
+        })),
+      ),
+    });
+    return;
+  }
+  const reviewerClaimMatch = path.match(
+    /^\/api\/reviewer\/box-office\/applications\/([^/]+)\/claims\/([^/]+)$/,
+  );
+  if (reviewerClaimMatch && request.method === "POST") {
+    const reviewer = requireUnderwriter(request, response);
+    if (!reviewer) return;
+    const application = store.boxOfficeApplications.find(
+      (candidate) => candidate.id === decodeURIComponent(reviewerClaimMatch[1]),
+    );
+    const claim = application?.claims?.find(
+      (candidate) => candidate.id === decodeURIComponent(reviewerClaimMatch[2]),
+    );
+    if (!application || !claim) {
+      sendJson(response, 404, { error: "Claim not found." });
+      return;
+    }
+    const body = await readJson(request);
+    if (!isJsonObject(body)) {
+      sendJson(response, 422, { error: "Claim review must be a JSON object." });
+      return;
+    }
+    const reason = body.reason;
+    try {
+      if (body.evidenceId !== undefined) {
+        const evidence = claim.revenueEvidence?.find(({ id }) => id === body.evidenceId);
+        if (!evidence) {
+          sendJson(response, 404, { error: "Claim revenue evidence was not found." });
+          return;
+        }
+        if (!["accepted", "rejected"].includes(body.decision)) {
+          sendJson(response, 422, { error: "Revenue evidence decision must be accepted or rejected." });
+          return;
+        }
+        if (typeof reason !== "string" || reason.trim().length < 5 || reason.length > 1000) {
+          sendJson(response, 422, { error: "Provide an evidence review reason between 5 and 1000 characters." });
+          return;
+        }
+        evidence.reviewStatus = body.decision;
+        evidence.reviewReason = reason.trim();
+        evidence.reviewedAt = new Date().toISOString();
+        evidence.reviewedBy = reviewer.id;
+        application.auditEvents = appendAuditEvent(application, "claim_revenue_evidence_reviewed", reviewer.id, {
+          claimId: claim.id,
+          evidenceId: evidence.id,
+          decision: body.decision,
+          reason: reason.trim(),
+        });
+      } else if (body.decision === "approved") {
+        const approvedPayoutAmountRupees = Number(body.approvedPayoutAmountRupees);
+        if (
+          body.approvedPayoutAmountRupees === undefined ||
+          body.approvedPayoutAmountRupees === null ||
+          body.approvedPayoutAmountRupees === "" ||
+          !Number.isFinite(approvedPayoutAmountRupees) ||
+          approvedPayoutAmountRupees < 0
+        ) {
+          sendJson(response, 422, {
+            error: "Enter a finite, non-negative reviewer-approved simulated payout amount.",
+          });
+          return;
+        }
+        if (["submitted", "pending_review"].includes(claim.status)) {
+          transitionClaimStatus(claim, "under_review", reviewer.id, "Claim review started.");
+        }
+        const revenue = calculateClaimRevenue(application, claim);
+        const financial = application.policy?.snapshot?.financial ??
+          application.policy?.financialSnapshot;
+        if (!financial) {
+          sendJson(response, 409, { error: "The issued policy financial snapshot is missing." });
+          return;
+        }
+        const calculation = calculateClaimPayout({
+          revenueThresholdRupees: financial.revenueThresholdRupees,
+          insuredLimitRupees: financial.insuredLimitRupees,
+          verifiedEligibleRevenueRupees: revenue.verifiedEligibleRevenueRupees,
+        });
+        claim.calculation = {
+          ...calculation,
+          includedReceipts: revenue.includedReceipts,
+          excludedReceipts: revenue.excludedReceipts,
+          calculatedAt: new Date().toISOString(),
+          calculatedBy: reviewer.id,
+          policySnapshotId: application.policy.policyNumber ?? application.policy.id,
+        };
+        claim.verifiedEligibleRevenueRupees = revenue.verifiedEligibleRevenueRupees;
+        claim.payout = {
+          amountRupees: approvedPayoutAmountRupees,
+          status: approvedPayoutAmountRupees > 0 ? "pending" : "not_payable",
+          paidAt: null,
+          reference: null,
+        };
+        transitionClaimStatus(claim, "approved", reviewer.id, reason);
+        if (calculation.payoutRupees > 0) {
+          transitionClaimStatus(claim, "payout_pending", reviewer.id, "Payout calculation completed; simulated payout is pending.");
+        }
+        application.auditEvents = appendAuditEvent(application, "claim_approved", reviewer.id, {
+          claimId: claim.id,
+          calculatedPayoutRupees: calculation.payoutRupees,
+          approvedPayoutAmountRupees,
+          calculation: claim.calculation,
+        });
+      } else if (body.decision === "rejected") {
+        if (["submitted", "pending_review"].includes(claim.status)) {
+          transitionClaimStatus(claim, "under_review", reviewer.id, "Claim review started.");
+        }
+        transitionClaimStatus(claim, "rejected", reviewer.id, reason);
+        claim.decision = { status: "rejected", explanation: reason.trim(), decidedAt: new Date().toISOString(), reviewerId: reviewer.id };
+      } else if (body.decision === "evidence_required") {
+        if (["submitted", "pending_review"].includes(claim.status)) {
+          transitionClaimStatus(claim, "under_review", reviewer.id, "Claim review started.");
+        }
+        transitionClaimStatus(claim, "evidence_required", reviewer.id, reason);
+        claim.additionalInformationRequest = reason.trim();
+      } else if (body.decision === "paid") {
+        if (claim.status !== "payout_pending" || claim.payout?.status !== "pending") {
+          sendJson(response, 409, { error: "Only a pending payable claim can be marked paid." });
+          return;
+        }
+        if (typeof body.reference !== "string" || body.reference.trim().length < 3 || body.reference.length > 120) {
+          sendJson(response, 422, { error: "Provide a simulated payout reference." });
+          return;
+        }
+        claim.payout.status = "paid";
+        claim.payout.paidAt = new Date().toISOString();
+        claim.payout.reference = body.reference.trim();
+        transitionClaimStatus(claim, "paid", reviewer.id, reason);
+        claim.settlementDocument = settlementDocumentForClaim(application, claim, reviewer.id);
+        application.auditEvents = appendAuditEvent(application, "claim_payout_paid", reviewer.id, {
+          claimId: claim.id,
+          payoutRupees: claim.payout.amountRupees,
+          reference: claim.payout.reference,
+        });
+      } else {
+        sendJson(response, 422, { error: "Select approved, rejected, evidence_required or paid." });
+        return;
+      }
+      application.updatedAt = new Date().toISOString();
+      await persistStore();
+    } catch (error) {
+      sendJson(response, error.status ?? 422, { error: error.message });
+      return;
+    }
+    sendJson(response, 200, { claim: publicClaim(application, claim), applicationId: application.id });
     return;
   }
   const reviewerApplicationMatch = path.match(
@@ -1945,7 +3166,14 @@ async function routeRequest(request, response) {
       return;
     }
     if (application.policy) {
-      sendJson(response, 409, { error: "This application already has an issued policy record." });
+      sendJson(response, 200, {
+        application: publicBoxOfficeApplication(application),
+        decision: application.reviewOutcome,
+        policyIssued: true,
+        alreadyIssued: true,
+        paymentProcessed: false,
+        disclaimer: "This prototype policy was already issued and is active in the academic workflow; it does not represent real insurance coverage or process payment.",
+      });
       return;
     }
     if (body.decision === "approved") {
@@ -1953,6 +3181,12 @@ async function routeRequest(request, response) {
       if (!savedRiskAssessment || savedRiskAssessment.applicationId !== application.id) {
         sendJson(response, 409, {
           error: "A valid saved risk assessment is required before approving and issuing a policy record.",
+        });
+        return;
+      }
+      if (!application.revenueStreams.some((stream) => stream.acceptanceStatus === "accepted")) {
+        sendJson(response, 409, {
+          error: "At least one revenue stream must be explicitly accepted before issuing a policy with revenue coverage.",
         });
         return;
       }
@@ -2003,8 +3237,10 @@ async function routeRequest(request, response) {
           reviewer,
           issuedAt,
         );
-        application.status = "policy_issued";
-        application.underwriting.status = "policy_issued";
+        application.policy.billing = createBillingAccount(application.policy);
+        application.payment = application.policy.billing;
+        application.status = "active";
+        application.underwriting.status = "active";
         application.auditEvents = appendAuditEvent(
           application,
           "policy_issued",
@@ -2036,7 +3272,7 @@ async function routeRequest(request, response) {
       policyIssued: Boolean(application.policy),
       paymentProcessed: false,
       disclaimer: application.policy
-        ? "A prototype policy record was issued; it is not active and does not provide real insurance coverage."
+        ? "An active prototype policy record was issued; it does not provide real insurance coverage or process payment."
         : "Academic reviewer decision only; no policy or payment is created.",
     });
     return;
@@ -2586,33 +3822,27 @@ const server = createServer(async (request, response) => {
       sendJson(response, error.status, { error: error.message });
       return;
     }
-    console.error("CineShield API request failed.");
+    console.error("CineShield API request failed.", {
+      method: request.method,
+      endpoint: request.url?.split("?")[0],
+      errorName: error.name,
+      errorMessage: error.message,
+      ...(process.env.NODE_ENV === "development" ? { stack: error.stack } : {}),
+    });
     sendJson(response, 500, { error: "The request could not be completed." });
   }
 });
 
-let databaseConnected = false;
 try {
   await connectDB();
-  databaseConnected = true;
 } catch (error) {
-  const reason =
-    error instanceof Error &&
-    error.message === "MONGODB_URI is missing from environment variables"
-      ? error.message
-      : error instanceof Error
-        ? error.name
-        : "Unknown error";
-  console.error(
-    `MongoDB connection failed (${reason}); CineShield API will not start.`,
-  );
+  console.error("MongoDB connection failed while mongodb storage mode was selected; CineShield API will not start.");
   process.exitCode = 1;
 }
-
-if (databaseConnected) {
+if (process.exitCode !== 1) {
   store = await loadStore();
   server.listen(port, host, () => {
-    console.log(`CineShield API listening at http://${host}:${port}`);
+    console.log(`CineShield API listening at http://${host}:${port} (${storageMode} storage)`);
   });
 }
 

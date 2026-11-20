@@ -55,13 +55,19 @@ function respondToError(error, response, sendJson) {
 export async function handleHistoricalFilmRequest(
   request,
   response,
-  { sendJson, readJson, authorizeCreate, FilmModel = HistoricalFilm },
+  { sendJson, readJson, authorizeCreate, FilmModel = HistoricalFilm, enabled = true },
 ) {
   const url = new URL(request.url, `http://${request.headers.host ?? "localhost"}`);
   const path = url.pathname;
   const collectionPath = "/api/historical-films";
   const filmMatch = path.match(/^\/api\/historical-films\/([^/]+)$/);
   if (path !== collectionPath && !filmMatch) return false;
+  if (!enabled) {
+    sendJson(response, 503, {
+      error: "Historical film storage requires CINESHIELD_STORAGE_MODE=mongodb.",
+    });
+    return true;
+  }
 
   if (path === collectionPath && request.method === "GET") {
     try {

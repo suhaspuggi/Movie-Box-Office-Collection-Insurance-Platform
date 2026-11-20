@@ -584,6 +584,7 @@ export async function handleRiskAnalysisRequest(
     financialDataService,
     loadApplication,
     saveAssessment,
+    historicalFilmEnabled = true,
     historicalCutoffYear = getHistoricalCutoffYear(),
   },
 ) {
@@ -709,6 +710,12 @@ export async function handleRiskAnalysisRequest(
 
   const hasFilmId = Object.hasOwn(body, "historicalFilmId");
   if (hasFilmId) {
+    if (!historicalFilmEnabled) {
+      sendJson(response, 503, {
+        error: "Stored historical-film analysis requires CINESHIELD_STORAGE_MODE=mongodb.",
+      });
+      return true;
+    }
     if (Object.keys(body).length !== 1 || typeof body.historicalFilmId !== "string") {
       sendInvalid(sendJson, response, "Provide only a historicalFilmId when analyzing a stored film.");
       return true;

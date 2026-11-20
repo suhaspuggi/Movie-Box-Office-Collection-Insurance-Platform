@@ -62,6 +62,128 @@ export function parseCalendarDate(value) {
     : null;
 }
 
+export function getClaimEligibilityDate(releaseDate) {
+  const releaseTimestamp = parseCalendarDate(releaseDate);
+  if (releaseTimestamp === null) return null;
+  return new Date(releaseTimestamp + 100 * DAY_IN_MS).toISOString().slice(0, 10);
+}
+
+export function getClaimEligibility(policy, incidentDate) {
+  const releaseDate = policy?.movieReleaseDate ?? policy?.releaseDate;
+  const eligibilityDate = getClaimEligibilityDate(releaseDate);
+  if (!eligibilityDate) {
+    return {
+      status: "not_eligible",
+      eligible: false,
+      eligibilityDate: null,
+      reason: "The issued policy has no valid release date.",
+    };
+  }
+  const incidentTimestamp = parseCalendarDate(incidentDate);
+  if (incidentTimestamp === null) {
+    return {
+      status: "not_eligible",
+      eligible: false,
+      eligibilityDate,
+      reason: "Enter an incident date on or after the policy eligibility date.",
+    };
+  }
+  const eligible = incidentDate >= eligibilityDate;
+  const coverageEndDate =
+    policy?.coverageEndDate ??
+    policy?.claimRules?.coverageEndDate ??
+    policy?.snapshot?.claimRules?.coverageEndDate ??
+    null;
+  const withinCoveragePeriod =
+    coverageEndDate === null ||
+    (parseCalendarDate(coverageEndDate) !== null && incidentDate <= coverageEndDate);
+  return {
+    status: eligible && withinCoveragePeriod ? "eligible" : "not_eligible",
+    eligible: eligible && withinCoveragePeriod,
+    eligibilityDate,
+    reason: eligible && withinCoveragePeriod
+      ? "The incident date is within the policy claim window."
+      : !eligible
+        ? `Claims become eligible on ${eligibilityDate}.`
+        : `The incident date is outside the policy coverage period ending ${coverageEndDate}.`,
+  };
+}
+
+export function transitionClaimStatus(claim, nextStatus, actorId, reason, now = new Date()) {
+  const transitions = {
+    pending_review: new Set(["under_review", "evidence_required", "rejected"]),
+    submitted: new Set(["under_review", "evidence_required", "rejected"]),
+    under_review: new Set(["evidence_required", "approved", "rejected"]),
+    evidence_required: new Set(["under_review", "rejected"]),
+    approved: new Set(["payout_pending", "paid"]),
+    payout_pending: new Set(["paid"]),
+    rejected: new Set([]),
+    paid: new Set([]),
+  };
+  if (!transitions[claim.status]?.has(nextStatus)) {
+    throw Object.assign(
+      new Error(`Claim cannot transition from ${claim.status} to ${nextStatus}.`),
+      { status: 409 },
+    );
+  }
+  if (typeof reason !== "string" || reason.trim().length < 5 || reason.length > 1000) {
+    throw Object.assign(new Error("Provide a claim status reason between 5 and 1000 characters."), {
+      status: 422,
+    });
+  }
+  const occurredAt = now.toISOString();
+  claim.status = nextStatus;
+  claim.updatedAt = occurredAt;
+  claim.statusHistory ??= [];
+  claim.statusHistory.push({ status: nextStatus, occurredAt, actorId, reason: reason.trim() });
+  return claim;
+}
+
+function revenueFingerprint(entry) {
+  return [
+    entry.category,
+    entry.currency,
+    entry.territory,
+    entry.transactionDate ?? entry.date ?? "",
+    entry.counterparty ?? "",
+    entry.grossAmount,
+    entry.producerShareAmount,
+    entry.deductionsAmount,
+  ].map((value) => String(value ?? "").trim().toLocaleLowerCase()).join("|");
+}
+
+export function findDuplicateRevenueEvidence(entries, candidate) {
+  const receiptId = String(candidate.receiptId ?? candidate.documentId ?? "").trim().toLocaleLowerCase();
+  const fingerprint = revenueFingerprint(candidate);
+  return entries.find((entry) => {
+    const existingReceiptId = String(entry.receiptId ?? entry.documentId ?? "").trim().toLocaleLowerCase();
+    return (receiptId && existingReceiptId === receiptId) ||
+      (fingerprint && revenueFingerprint(entry) === fingerprint);
+  }) ?? null;
+}
+
+export function calculateClaimPayout({
+  revenueThresholdRupees,
+  insuredLimitRupees,
+  verifiedEligibleRevenueRupees,
+}) {
+  if (!validRupeeAmount(revenueThresholdRupees, { allowZero: false }) ||
+      !validRupeeAmount(insuredLimitRupees, { allowZero: false }) ||
+      !validRupeeAmount(verifiedEligibleRevenueRupees)) {
+    throw Object.assign(new Error("Payout inputs must be valid whole-rupee amounts."), { status: 422 });
+  }
+  const shortfallRupees = Math.max(0, revenueThresholdRupees - verifiedEligibleRevenueRupees);
+  const payoutRupees = Math.min(shortfallRupees, insuredLimitRupees);
+  return {
+    revenueThresholdRupees,
+    insuredLimitRupees,
+    verifiedEligibleRevenueRupees,
+    shortfallRupees,
+    payoutRupees,
+    formula: "min(max(0, revenueThresholdRupees - verifiedEligibleRevenueRupees), insuredLimitRupees)",
+  };
+}
+
 export function getApplicationDeadlines(releaseDate) {
   const releaseTimestamp = parseCalendarDate(releaseDate);
   if (releaseTimestamp === null) return null;
@@ -69,14 +191,55 @@ export function getApplicationDeadlines(releaseDate) {
     releaseTimestamp - boxOfficeConfig.deadlineRules.documentDaysBeforeRelease * DAY_IN_MS,
   ).toISOString().slice(0, 10);
   const premiumDueDate = new Date(
-    releaseTimestamp - boxOfficeConfig.deadlineRules.premiumDaysBeforeRelease * DAY_IN_MS,
+    releaseTimestamp + boxOfficeConfig.billing.premiumDueDaysAfterRelease * DAY_IN_MS,
   ).toISOString().slice(0, 10);
   return {
     documentDueDate,
     premiumDueDate,
     documentDaysBeforeRelease: boxOfficeConfig.deadlineRules.documentDaysBeforeRelease,
-    premiumDaysBeforeRelease: boxOfficeConfig.deadlineRules.premiumDaysBeforeRelease,
-    source: "academic planning rule only; not an insurance condition",
+    premiumDaysAfterRelease: boxOfficeConfig.billing.premiumDueDaysAfterRelease,
+    source: "configured simulated billing rule",
+  };
+}
+
+export function createBillingSchedule(
+  totalPremiumRupees,
+  releaseDate,
+  { plan = "full", installmentCount = 1 } = {},
+) {
+  if (!Number.isSafeInteger(totalPremiumRupees) || totalPremiumRupees <= 0) {
+    throw new Error("Total premium must be a positive whole-rupee amount.");
+  }
+  const releaseTimestamp = parseCalendarDate(releaseDate);
+  if (releaseTimestamp === null) throw new Error("Policy release date is invalid.");
+  if (!["full", "installments"].includes(plan)) {
+    throw new Error("Payment plan must be full or installments.");
+  }
+  const count = plan === "full" ? 1 : installmentCount;
+  if (
+    !Number.isSafeInteger(count) ||
+    count < (plan === "full" ? 1 : 2) ||
+    count > boxOfficeConfig.billing.maximumInstallmentCount
+  ) {
+    throw new Error(`Installment count must be between 2 and ${boxOfficeConfig.billing.maximumInstallmentCount}.`);
+  }
+  const dueDate = new Date(
+    releaseTimestamp + boxOfficeConfig.billing.premiumDueDaysAfterRelease * DAY_IN_MS,
+  ).toISOString().slice(0, 10);
+  const baseAmount = Math.floor(totalPremiumRupees / count);
+  const remainder = totalPremiumRupees - baseAmount * count;
+  return {
+    plan,
+    installmentCount: count,
+    dueDate,
+    installments: Array.from({ length: count }, (_, index) => ({
+      id: `INST-${index + 1}`,
+      amountRupees: baseAmount + (index === count - 1 ? remainder : 0),
+      dueDate,
+      paidAmountRupees: 0,
+      status: "unpaid",
+      paymentId: null,
+    })),
   };
 }
 
@@ -278,6 +441,11 @@ export function reviewBoxOfficeRevenueEntry(
   { note, acceptedNetRevenueRupees, reviewerId },
   now = new Date(),
 ) {
+  const normalizedDecision = decision === "accept"
+    ? "accepted"
+    : decision === "exclude"
+      ? "rejected"
+      : decision;
   const invalidDecision = (message) => {
     throw Object.assign(new Error(message), { status: 422 });
   };
@@ -288,8 +456,8 @@ export function reviewBoxOfficeRevenueEntry(
   if (!entry) invalidDecision("Revenue entry was not found.");
   const occurredAt = now.toISOString();
 
-  if (decision === "accepted" || decision === "rejected") {
-    if (decision === "accepted") {
+  if (normalizedDecision === "accepted" || normalizedDecision === "rejected") {
+    if (normalizedDecision === "accepted") {
       const acceptedAmount = acceptedNetRevenueRupees ?? entry.declaredNetProducerRevenue;
       if (
         !validRupeeAmount(acceptedAmount) ||
@@ -307,31 +475,25 @@ export function reviewBoxOfficeRevenueEntry(
       entry.verificationStatus = "not_verified";
       entry.verifiedNetProducerRevenueRupees = null;
     }
-  } else if (decision === "needs_clarification") {
+  } else if (normalizedDecision === "needs_clarification") {
     entry.reviewerAcceptedNetRevenueRupees = null;
     entry.acceptanceStatus = "needs_clarification";
     entry.verificationStatus = "not_verified";
     entry.verifiedNetProducerRevenueRupees = null;
-  } else if (decision === "verified" || decision === "unverified") {
-    if (entry.acceptanceStatus !== "accepted") {
-      invalidDecision("A revenue entry must be accepted before its evidence can be verified.");
-    }
-    if (decision === "verified" && !entry.evidenceReference) {
-      invalidDecision("A revenue evidence reference is required before verification.");
-    }
-    entry.verificationStatus = decision === "verified" ? "verified" : "not_verified";
+  } else if (normalizedDecision === "verified" || normalizedDecision === "unverified") {
+    entry.verificationStatus = normalizedDecision === "verified" ? "verified" : "not_verified";
     entry.verifiedNetProducerRevenueRupees =
-      decision === "verified" ? entry.reviewerAcceptedNetRevenueRupees : null;
+      normalizedDecision === "verified" ? entry.reviewerAcceptedNetRevenueRupees : null;
   } else {
     invalidDecision("Select an accepted, rejected, needs-clarification, verified or unverified revenue decision.");
   }
 
   const record = {
-    decision,
+    decision: normalizedDecision,
     reason: note.trim(),
     reviewerId,
     occurredAt,
-    ...(decision === "accepted"
+    ...(normalizedDecision === "accepted"
       ? { acceptedNetRevenueRupees: entry.reviewerAcceptedNetRevenueRupees }
       : {}),
   };
@@ -630,6 +792,7 @@ export function validateBoxOfficeApplication(payload, now = new Date()) {
   }
   const usedReferences = new Set();
   const usedEvidenceReferences = new Set();
+  const usedStreamFingerprints = new Set();
   const normalizedStreams = streams.slice(0, 30).map((item, index) => {
     const row = isRecord(item) ? item : {};
     const label = `Revenue entry ${index + 1}`;
@@ -674,6 +837,21 @@ export function validateBoxOfficeApplication(payload, now = new Date()) {
     if (normalizedEvidenceReference) {
       usedEvidenceReferences.add(normalizedEvidenceReference);
     }
+    const streamFingerprint = [
+      category,
+      classification,
+      currency,
+      grossAmount,
+      producerShareAmount,
+      deductionsAmount,
+      agreementReference.toLocaleLowerCase(),
+      counterparty.toLocaleLowerCase(),
+      streamTerritory.toLocaleLowerCase(),
+    ].join("|");
+    if (usedStreamFingerprints.has(streamFingerprint)) {
+      errors.push(`${label} duplicates another revenue stream entry.`);
+    }
+    usedStreamFingerprints.add(streamFingerprint);
     const normalized = {
       category,
       classification,

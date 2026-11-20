@@ -165,7 +165,7 @@ test("publishes consistent Production limits and separate unconfigured Box Offic
   assert.equal(boxOfficeConfig.payoutFormula, null);
   assert.equal(boxOfficeConfig.coverageTrigger, null);
   assert.equal(boxOfficeConfig.productName, "CineShield Box Office");
-  assert.equal(boxOfficeConfig.calculation.version, "box-office-calculation-academic-v1");
+  assert.equal(boxOfficeConfig.calculation.version, "box-office-calculation-academic-v2");
   assert.equal(boxOfficeConfig.calculation.status, "illustrative_only");
   assert.equal(boxOfficeConfig.calculation.premium.baseRate, 0.08);
   assert.equal(boxOfficeConfig.calculation.premium.riskFactor, 1.25);

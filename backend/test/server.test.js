@@ -92,6 +92,7 @@ test("API estimates, persists and scopes production quote requests", async () =>
   const child = spawn(process.execPath, ["--import", mockMongoPath, serverPath], {
     env: {
       ...process.env,
+      CINESHIELD_STORAGE_MODE: "mongodb",
       HOST: "127.0.0.1",
       PORT: String(port),
       CINESHIELD_DATA_FILE: dataFile,

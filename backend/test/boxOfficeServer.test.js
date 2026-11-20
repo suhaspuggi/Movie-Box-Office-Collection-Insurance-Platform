@@ -265,7 +265,22 @@ test("Box Office applications are authenticated, consented, owner-scoped and rev
         productionBudgetRupees: 1000000000,
       },
       release: { theatricalDate: "2099-12-01" },
-      revenueStreams: [],
+      revenueStreams: [{
+        id: "PREMIUM-TEST-THEATRICAL",
+        category: "theatrical_distribution",
+        classification: "contracted",
+        currency: "INR",
+        grossAmount: 100000000,
+        producerShareAmount: 60000000,
+        deductionsAmount: 5000000,
+        declaredNetProducerRevenue: 55000000,
+        agreementReference: "PREMIUM-TEST-AGREEMENT",
+        counterparty: "Premium Test Distributor",
+        territory: "India",
+        evidenceReference: "premium-test-contract",
+        acceptanceStatus: "pending_human_review",
+        verificationStatus: "not_verified",
+      }],
       documents: [],
       auditEvents: [],
       riskAssessments: [{
@@ -286,7 +301,7 @@ test("Box Office applications are authenticated, consented, owner-scoped and rev
       ownerId: "policyholder-account",
       status: "policy_issued",
       film: { title: "Test Issued Film", territory: "India" },
-      release: { theatricalDate: "2099-12-01" },
+      release: { theatricalDate: "2026-01-01" },
       revenueStreams: [],
       documents: [],
       auditEvents: [],
@@ -302,6 +317,7 @@ test("Box Office applications are authenticated, consented, owner-scoped and rev
   let child = spawn(process.execPath, ["--import", mockMongoPath, serverPath], {
     env: {
       ...process.env,
+      CINESHIELD_STORAGE_MODE: "mongodb",
       HOST: "127.0.0.1",
       PORT: String(port),
       CINESHIELD_DATA_FILE: dataFile,
@@ -613,6 +629,23 @@ test("Box Office applications are authenticated, consented, owner-scoped and rev
         ({ type }) => type === "risk_based_illustrative_premium_calculated",
       ),
     );
+    const acceptedPremiumRevenue = await fetch(
+      `${baseUrl}/api/underwriting/box-office/applications/${premiumApplicationId}`,
+      {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: reviewerCookie,
+        },
+        body: JSON.stringify({
+          revenueEntryId: persistedPremiumApplication.revenueStreams[0].id,
+          decision: "accepted",
+          acceptedNetRevenueRupees: persistedPremiumApplication.revenueStreams[0].declaredNetProducerRevenue,
+          reviewerNote: "Premium test revenue agreement reviewed and accepted.",
+        }),
+      },
+    );
+    assert.equal(acceptedPremiumRevenue.status, 200);
 
     const clientPremiumApproval = await fetch(
       `${baseUrl}/api/reviewer/box-office/applications/${premiumApplicationId}/decision`,
@@ -649,10 +682,10 @@ test("Box Office applications are authenticated, consented, owner-scoped and rev
     assert.equal(policyApprovalResponse.status, 200);
     assert.equal(policyApproval.policyIssued, true);
     assert.equal(policyApproval.paymentProcessed, false);
-    assert.equal(policyApproval.application.status, "policy_issued");
+    assert.equal(policyApproval.application.status, "active");
     assert.equal(policyApproval.application.approvedProductionBudgetRupees, 1000000000);
-    assert.equal(policyApproval.application.policy.status, "issued");
-    assert.equal(policyApproval.application.policy.activeAt, null);
+    assert.equal(policyApproval.application.policy.status, "active");
+    assert.equal(policyApproval.application.policy.activeAt, policyApproval.application.policy.issuedAt);
     assert.equal(
       policyApproval.application.policy.financialSnapshot.totalPremiumRupees,
       70000000,
@@ -671,10 +704,17 @@ test("Box Office applications are authenticated, consented, owner-scoped and rev
     );
     assert.ok(Array.isArray(policyApproval.application.policy.policyTerms.terms));
     assert.ok(Array.isArray(policyApproval.application.policy.policyTerms.exclusions));
+    assert.equal(policyApproval.application.policy.document.version, "policy-document-v1");
+    assert.match(
+      policyApproval.application.policy.document.documentReference,
+      /^policy:CS-BO-/,
+    );
     assert.equal(
       policyApproval.application.policy.billingRules.installments,
-      "not_configured",
+      "customer_selectable",
     );
+    assert.equal(policyApproval.application.policy.billing.status, "unpaid");
+    assert.equal(policyApproval.application.policy.billing.dueDate, null);
     assert.ok(
       policyApproval.application.auditEvents.some(
         ({ type }) => type === "policy_issued",
@@ -683,6 +723,27 @@ test("Box Office applications are authenticated, consented, owner-scoped and rev
     assert.equal(
       policyApproval.application.reviewOutcome.reviewerId,
       reviewerLoginBody.user.id,
+    );
+    const duplicatePolicyApprovalResponse = await fetch(
+      `${baseUrl}/api/reviewer/box-office/applications/${premiumApplicationId}/decision`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: reviewerCookie,
+        },
+        body: JSON.stringify({
+          decision: "approved",
+          reason: "Confirm the existing active prototype policy.",
+        }),
+      },
+    );
+    const duplicatePolicyApproval = await duplicatePolicyApprovalResponse.json();
+    assert.equal(duplicatePolicyApprovalResponse.status, 200);
+    assert.equal(duplicatePolicyApproval.alreadyIssued, true);
+    assert.equal(
+      duplicatePolicyApproval.application.policy.policyNumber,
+      policyApproval.application.policy.policyNumber,
     );
 
     const reviewerSession = await fetch(`${baseUrl}/api/auth/me`, {
@@ -738,12 +799,179 @@ test("Box Office applications are authenticated, consented, owner-scoped and rev
     });
     assert.equal(policyholderLogin.status, 200);
     const policyholderCookie = policyholderLogin.headers.get("set-cookie").split(";")[0];
+    const policyPdf = await fetch(
+      `${baseUrl}/api/box-office/applications/${premiumApplicationId}/policy/pdf`,
+      { headers: { Cookie: policyholderCookie } },
+    );
+    const policyPdfBytes = Buffer.from(await policyPdf.arrayBuffer());
+    assert.equal(policyPdf.status, 200);
+    assert.equal(policyPdf.headers.get("content-type"), "application/pdf");
+    assert.match(
+      policyPdf.headers.get("content-disposition"),
+      new RegExp(policyApproval.application.policy.policyNumber),
+    );
+    assert.equal(policyPdfBytes.subarray(0, 5).toString(), "%PDF-");
+    const repeatPolicyPdf = await fetch(
+      `${baseUrl}/api/box-office/applications/${premiumApplicationId}/policy/pdf`,
+      { headers: { Cookie: policyholderCookie } },
+    );
+    assert.equal(repeatPolicyPdf.status, 200);
+    const unauthorizedPolicyPdf = await fetch(
+      `${baseUrl}/api/box-office/applications/${premiumApplicationId}/policy/pdf`,
+      { headers: { Cookie: customer.cookie } },
+    );
+    assert.equal(unauthorizedPolicyPdf.status, 404);
+    const reviewerPolicyPdf = await fetch(
+      `${baseUrl}/api/box-office/applications/${premiumApplicationId}/policy/pdf`,
+      { headers: { Cookie: reviewerCookie } },
+    );
+    assert.equal(reviewerPolicyPdf.status, 200);
+    const billingPlanResponse = await fetch(
+      `${baseUrl}/api/box-office/applications/${premiumApplicationId}/billing/plan`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: policyholderCookie,
+        },
+        body: JSON.stringify({ plan: "installments", installmentCount: 2 }),
+      },
+    );
+    assert.equal(billingPlanResponse.status, 200);
+    const billingPlan = await billingPlanResponse.json();
+    assert.equal(billingPlan.billing.dueDate, "2099-12-15");
+    assert.deepEqual(
+      billingPlan.billing.installments.map(({ amountRupees }) => amountRupees),
+      [35000000, 35000000],
+    );
+    for (const [amountRupees, paymentReference] of [
+      [0, "TEST-BILLING-ZERO"],
+      [-1, "TEST-BILLING-NEGATIVE"],
+      [70000001, "TEST-BILLING-OVER"],
+    ]) {
+      const invalidPayment = await fetch(
+        `${baseUrl}/api/box-office/applications/${premiumApplicationId}/billing/payments`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Cookie: policyholderCookie,
+          },
+          body: JSON.stringify({ amountRupees, paymentReference }),
+        },
+      );
+      assert.equal(invalidPayment.status, 422);
+    }
+    const firstPayment = await fetch(
+      `${baseUrl}/api/box-office/applications/${premiumApplicationId}/billing/payments`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: policyholderCookie,
+        },
+        body: JSON.stringify({
+          amountRupees: 35000000,
+          paymentReference: "TEST-BILLING-001",
+        }),
+      },
+    );
+    assert.equal(firstPayment.status, 201);
+    const firstPaymentBody = await firstPayment.json();
+    assert.equal(firstPaymentBody.billing.status, "partially_paid");
+    assert.equal(firstPaymentBody.billing.remainingBalanceRupees, 35000000);
+    assert.match(firstPaymentBody.invoice.invoiceNumber, /^CS-INV-\d{4}-\d{4}$/);
+    assert.equal(firstPaymentBody.invoice.amountRupees, 35000000);
+    assert.equal(firstPaymentBody.invoice.paidBeforePaymentRupees, 0);
+    assert.equal(firstPaymentBody.invoice.remainingBalanceRupees, 35000000);
+    assert.equal(firstPaymentBody.billing.invoices.length, 1);
+    const existingInvoiceRepair = await fetch(
+      `${baseUrl}/api/box-office/applications/${premiumApplicationId}/billing/invoices/${encodeURIComponent("TEST-BILLING-001")}`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: policyholderCookie,
+        },
+        body: JSON.stringify({ paymentReference: "TEST-BILLING-001" }),
+      },
+    );
+    const existingInvoiceRepairBody = await existingInvoiceRepair.json();
+    assert.equal(existingInvoiceRepair.status, 200);
+    assert.equal(existingInvoiceRepairBody.alreadyExists, true);
+    assert.equal(existingInvoiceRepairBody.invoice.id, firstPaymentBody.invoice.id);
+    const firstInvoicePdf = await fetch(
+      `${baseUrl}/api/box-office/applications/${premiumApplicationId}/billing/invoices/${firstPaymentBody.invoice.id}/pdf`,
+      { headers: { Cookie: policyholderCookie } },
+    );
+    const firstInvoicePdfBytes = Buffer.from(await firstInvoicePdf.arrayBuffer());
+    assert.equal(firstInvoicePdf.status, 200);
+    assert.equal(firstInvoicePdf.headers.get("content-type"), "application/pdf");
+    assert.equal(firstInvoicePdfBytes.subarray(0, 5).toString(), "%PDF-");
+    const duplicatePayment = await fetch(
+      `${baseUrl}/api/box-office/applications/${premiumApplicationId}/billing/payments`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: policyholderCookie,
+        },
+        body: JSON.stringify({
+          amountRupees: 35000000,
+          paymentReference: "TEST-BILLING-001",
+        }),
+      },
+    );
+    assert.equal(duplicatePayment.status, 409);
+    const secondPayment = await fetch(
+      `${baseUrl}/api/box-office/applications/${premiumApplicationId}/billing/payments`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: policyholderCookie,
+        },
+        body: JSON.stringify({
+          amountRupees: 35000000,
+          paymentReference: "TEST-BILLING-002",
+        }),
+      },
+    );
+    assert.equal(secondPayment.status, 201);
+    const secondPaymentBody = await secondPayment.json();
+    assert.equal(secondPaymentBody.billing.status, "paid");
+    assert.equal(secondPaymentBody.invoice.amountRupees, 35000000);
+    assert.equal(secondPaymentBody.invoice.paidBeforePaymentRupees, 35000000);
+    assert.equal(secondPaymentBody.billing.invoices.length, 2);
+    assert.equal(secondPaymentBody.billing.paidAmountRupees, 70000000);
+    assert.equal(secondPaymentBody.billing.remainingBalanceRupees, 0);
+    const overpayment = await fetch(
+      `${baseUrl}/api/box-office/applications/${premiumApplicationId}/billing/payments`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: policyholderCookie,
+        },
+        body: JSON.stringify({
+          amountRupees: 1,
+          paymentReference: "TEST-BILLING-003",
+        }),
+      },
+    );
+    assert.equal(overpayment.status, 422);
+    assert.match((await overpayment.json()).error, /already fully paid/i);
+    const invalidPolicyBilling = await fetch(
+      `${baseUrl}/api/box-office/applications/BO-NOT-A-POLICY/billing`,
+      { headers: { Cookie: policyholderCookie } },
+    );
+    assert.equal(invalidPolicyBilling.status, 404);
     const policyholderDashboardResponse = await fetch(`${baseUrl}/api/customer/dashboard`, {
       headers: { Cookie: policyholderCookie },
     });
     const policyholderDashboard = await policyholderDashboardResponse.json();
-    assert.equal(policyholderDashboard.summary.activePolicies, 0);
-    assert.equal(policyholderDashboard.summary.issuedPolicies, 2);
+    assert.equal(policyholderDashboard.summary.activePolicies, 1);
+    assert.equal(policyholderDashboard.summary.issuedPolicies, 1);
     assert.deepEqual(
       policyholderDashboard.policies.map(({ policyNumber }) => policyNumber).sort(),
       ["POL-TEST-001", policyApproval.application.policy.policyNumber].sort(),
@@ -777,7 +1005,7 @@ test("Box Office applications are authenticated, consented, owner-scoped and rev
     );
     const submittedClaim = await claimSubmission.json();
     assert.equal(claimSubmission.status, 201);
-    assert.equal(submittedClaim.claim.status, "submitted");
+    assert.equal(submittedClaim.claim.status, "pending_review");
     assert.equal(submittedClaim.claim.decision, null);
     assert.equal(submittedClaim.claim.claimedAmountRupees, 125000);
     assert.match(submittedClaim.claim.id, /^CL-\d{4}-[A-F0-9]+$/);
@@ -787,7 +1015,29 @@ test("Box Office applications are authenticated, consented, owner-scoped and rev
     const claimDashboard = await claimDashboardResponse.json();
     assert.equal(claimDashboard.summary.openClaims, 1);
     assert.equal(claimDashboard.claims[0].id, submittedClaim.claim.id);
-    assert.equal(claimDashboard.claims[0].status, "submitted");
+    assert.equal(claimDashboard.claims[0].status, "pending_review");
+    const reviewerClaimsResponse = await fetch(
+      `${baseUrl}/api/reviewer/box-office/claims`,
+      { headers: { Cookie: reviewerCookie } },
+    );
+    const reviewerClaims = await reviewerClaimsResponse.json();
+    assert.equal(reviewerClaimsResponse.status, 200);
+    assert.equal(
+      reviewerClaims.claims.some(({ id }) => id === submittedClaim.claim.id),
+      true,
+    );
+    const reviewerClaim = reviewerClaims.claims.find(
+      ({ id }) => id === submittedClaim.claim.id,
+    );
+    assert.equal(reviewerClaim.applicationId, "BO-2026-ISSUED-TEST");
+    assert.equal(reviewerClaim.policyNumber, "POL-TEST-001");
+    assert.equal(reviewerClaim.claimant, "Customer not provided");
+    assert.deepEqual(reviewerClaim.evidenceReferences, ["claim-evidence-reference-1"]);
+    const customerReviewerClaimsResponse = await fetch(
+      `${baseUrl}/api/reviewer/box-office/claims`,
+      { headers: { Cookie: customer.cookie } },
+    );
+    assert.equal(customerReviewerClaimsResponse.status, 403);
     const deniedConfigurationList = await fetch(
       `${baseUrl}/api/underwriting/box-office/calculation-configurations`,
       { headers: { Cookie: customer.cookie } },
@@ -843,7 +1093,12 @@ test("Box Office applications are authenticated, consented, owner-scoped and rev
         }),
       },
     );
-    assert.equal(unacceptedVerification.status, 422);
+    const unacceptedVerificationBody = await unacceptedVerification.json();
+    assert.equal(unacceptedVerification.status, 200);
+    assert.equal(
+      unacceptedVerificationBody.application.revenueStreams.find(({ id }) => id === revenueEntryId).verificationStatus,
+      "verified",
+    );
 
     const rejectedRevenue = await fetch(
       `${baseUrl}/api/underwriting/box-office/applications/${application.id}`,
@@ -912,7 +1167,7 @@ test("Box Office applications are authenticated, consented, owner-scoped and rev
     assert.equal(verifiedApplication.revenueStreams[0].verificationStatus, "verified");
     assert.equal(verifiedApplication.revenueStreams[0].verifiedNetProducerRevenueRupees, 5000000);
     assert.equal(verifiedApplication.verifiedEligibleRevenueRupees, 5000000);
-    assert.equal(verifiedApplication.revenueStreams[0].reviewHistory.length, 3);
+    assert.equal(verifiedApplication.revenueStreams[0].reviewHistory.length, 4);
 
     const draftInputs = {
       configurationVersion: archivedCalculation.version,
@@ -1565,6 +1820,7 @@ test("Box Office applications are authenticated, consented, owner-scoped and rev
     child = spawn(process.execPath, ["--import", mockMongoPath, serverPath], {
       env: {
         ...process.env,
+        CINESHIELD_STORAGE_MODE: "mongodb",
         HOST: "127.0.0.1",
         PORT: String(port),
         CINESHIELD_DATA_FILE: dataFile,
@@ -1592,6 +1848,25 @@ test("Box Office applications are authenticated, consented, owner-scoped and rev
       persistedReviewerApplicationResult.application.customerResponses[0].message,
       "We have provided the requested distributor settlement details.",
     );
+    const policyholderRestartLogin = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: "policyholder@example.test",
+        password: "policyholder test password",
+      }),
+    });
+    assert.equal(policyholderRestartLogin.status, 200);
+    const policyholderRestartCookie =
+      policyholderRestartLogin.headers.get("set-cookie").split(";")[0];
+    const persistedBilling = await fetch(
+      `${baseUrl}/api/box-office/applications/${premiumApplicationId}/billing`,
+      { headers: { Cookie: policyholderRestartCookie } },
+    );
+    assert.equal(persistedBilling.status, 200);
+    const persistedBillingResult = await persistedBilling.json();
+    assert.equal(persistedBillingResult.billing.status, "paid");
+    assert.equal(persistedBillingResult.billing.payments.length, 2);
   } finally {
     const exited = new Promise((resolve) => child.once("exit", resolve));
     if (child.exitCode === null) child.kill("SIGTERM");
@@ -1625,6 +1900,7 @@ test("reviewer registration is development-gated, key-protected and preserves ex
     child = spawn(process.execPath, ["--import", mockMongoPath, serverPath], {
       env: {
         ...process.env,
+        CINESHIELD_STORAGE_MODE: "mongodb",
         HOST: "127.0.0.1",
         PORT: String(port),
         CINESHIELD_DATA_FILE: dataFile,

@@ -46,6 +46,17 @@ test("₹100 crore moderate-risk budget produces a complete premium breakdown", 
   assert.equal(result.riskAssessment.reviewerId, "reviewer-test");
 });
 
+test("₹150 crore budget applies the configured threshold, limit, and premium rules", () => {
+  const result = calculate(1_500_000_000);
+
+  assert.equal(result.revenueThresholdRupees, 735_000_000);
+  assert.equal(result.insuredLimitRupees, 300_000_000);
+  assert.equal(result.basePremiumRupees, 75_000_000);
+  assert.equal(result.riskLoadingPremiumRupees, 30_000_000);
+  assert.equal(result.totalPremiumRupees, 105_000_000);
+  assert.equal(result.calculationBreakdown.result, 105_000_000);
+});
+
 test("risk-loading rates follow the existing assessed risk category", () => {
   const cases = [
     { riskScore: 10, riskCategory: "low", rate: 0, loading: 0 },

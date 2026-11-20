@@ -380,6 +380,9 @@ function ReviewerPortalHeader({ onNotice, menuOpen, setMenuOpen }) {
         <Link className="portal-header-link active" aria-current="page" to="/reviewer/box-office" onClick={() => setMenuOpen(false)}>
           Reviewer Queue
         </Link>
+        <Link className="portal-header-link" to="/reviewer/box-office/claims" onClick={() => setMenuOpen(false)}>
+          Claims
+        </Link>
         <AccountSignOutButton onNotice={onNotice} setMenuOpen={setMenuOpen} />
       </nav>
     </header>
@@ -1260,7 +1263,7 @@ function LegacyBoxOfficeDetail({
               configured. The threshold, insured limit and premium rates are
               illustrative business rules only. These require insurer,
               actuarial, legal, regulatory and distribution review. An
-              approval may create an inactive academic policy record, not
+              approval may create an active academic prototype policy record, not
               insurance coverage.
             </p>
           </DetailSection>
@@ -2190,7 +2193,7 @@ function BoxOfficeApplicationPage({
                 </div>
                 {form.release.schedule.length < 30 && <button className="add-equipment" type="button" onClick={() => setForm((current) => ({ ...current, release: { ...current.release, schedule: [...current.release.schedule, { market: "", date: "", format: "" }] } }))}>+ Add schedule entry</button>}
                 <p className="deductible-notice">
-                  The prototype displays planning dates {config.deadlineRules.documentDaysBeforeRelease} days before release for documents and {config.deadlineRules.premiumDaysBeforeRelease} days before release for premium. These are not approved coverage conditions or payment deadlines.
+                  The prototype displays documents {config.deadlineRules.documentDaysBeforeRelease} days before release for planning. Premium payment, when a policy is issued, is due {config.billing.premiumDueDaysAfterRelease} calendar days after release.
                 </p>
               </section>
 
@@ -3741,7 +3744,7 @@ function BoxOfficeApplicationDetailPage({ onNotice, onChooseProduct, menuOpen, s
             <section className={`application-status-card${clarificationOutstanding ? " clarification-required" : ""}`} aria-label="Application status">
               <span className="quote-status">{boxOfficeApplicationStatusLabel(customerStatus)}</span>
               <p>{application.policy
-                ? `Policy ${application.policy.policyNumber ?? application.policy.id} was issued ${application.policy.issuedAt ? `on ${new Date(application.policy.issuedAt).toLocaleDateString()}` : "on an unrecorded date"}; it is not active and does not provide real insurance coverage.`
+                ? `Policy ${application.policy.policyNumber ?? application.policy.id} was issued ${application.policy.issuedAt ? `on ${new Date(application.policy.issuedAt).toLocaleDateString()}` : "on an unrecorded date"}; it is active in the prototype workflow and does not provide real insurance coverage.`
                 : "This application remains subject to reviewer decision. Submission is not a policy or offer of cover."}</p>
             </section>
             {latestReviewerDecision && <p className="portal-review-request">Latest reviewer decision: {boxOfficeApplicationStatusLabel(latestReviewerDecision.decision)} · {latestReviewerDecision.reason} · {new Date(latestReviewerDecision.occurredAt).toLocaleString()}</p>}
@@ -3957,13 +3960,279 @@ function CustomerDashboardPage({ onNotice, onChooseProduct, menuOpen, setMenuOpe
   const [claimAmount, setClaimAmount] = useState("");
   const [claimEvidenceReferences, setClaimEvidenceReferences] = useState("");
   const [submittingClaim, setSubmittingClaim] = useState(false);
+  const [claimError, setClaimError] = useState("");
+  const [claimConfirmation, setClaimConfirmation] = useState("");
+  const [claimEvidenceDrafts, setClaimEvidenceDrafts] = useState({});
+  const [submittingEvidence, setSubmittingEvidence] = useState("");
   const section = location.pathname.split("/")[2] || "home";
+
+  function PolicyDocumentDownload({ policy }) {
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState("");
+
+    async function download() {
+      setBusy(true);
+      setError("");
+      try {
+        const response = await fetch(
+          `/api/box-office/applications/${encodeURIComponent(policy.applicationId)}/policy/pdf`,
+          { credentials: "same-origin" },
+        );
+        if (!response.ok) {
+          const result = await response.json().catch(() => ({}));
+          throw new Error(result.error ?? "Policy PDF could not be downloaded.");
+        }
+        const blob = await response.blob();
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = policy.document?.fileName ?? `${policy.policyNumber ?? "policy"}.pdf`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(url);
+      } catch (requestError) {
+        setError(requestError.message);
+      } finally {
+        setBusy(false);
+      }
+    }
+
+    return (
+      <section className="policy-document-section" aria-label="Policy document">
+        <h3>Policy document</h3>
+        {policy.document ? (
+          <>
+            <p>Available · version {policy.document.version ?? "not recorded"} · generated {date(policy.document.generatedAt)}</p>
+            <button className="outline-link" type="button" onClick={download} disabled={busy}>
+              {busy ? "Preparing PDF…" : "Download Policy PDF"}
+            </button>
+          </>
+        ) : (
+          <>
+            <p className="field-help">The policy document is not yet attached. Download to generate the persisted policy document.</p>
+            <button className="outline-link" type="button" onClick={download} disabled={busy || !policy.applicationId}>
+              {busy ? "Generating PDF…" : "Generate Policy PDF"}
+            </button>
+          </>
+        )}
+        {error && <p className="form-error" role="alert">{error}</p>}
+      </section>
+    );
+  }
+
+  function ClaimSettlementDownload({ claim }) {
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState("");
+
+    async function download() {
+      setBusy(true);
+      setError("");
+      try {
+        const response = await fetch(
+          `/api/box-office/applications/${encodeURIComponent(claim.applicationId)}/claims/${encodeURIComponent(claim.id)}/settlement-statement/pdf`,
+          { credentials: "same-origin" },
+        );
+        if (!response.ok) {
+          const result = await response.json().catch(() => ({}));
+          throw new Error(result.error ?? "Settlement statement could not be downloaded.");
+        }
+        const blob = await response.blob();
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = claim.settlementDocument?.fileName ?? `${claim.id}-settlement-statement.pdf`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(url);
+      } catch (requestError) {
+        setError(requestError.message);
+      } finally {
+        setBusy(false);
+      }
+    }
+
+    return (
+      <section className="policy-document-section" aria-label="Claim settlement statement">
+        <h3>Claim Settlement Statement / Payout Receipt</h3>
+        <p>{claim.settlementDocument ? `Available · generated ${date(claim.settlementDocument.generatedAt)}` : "The statement will be generated securely when downloaded."}</p>
+        <button className="outline-link" type="button" onClick={download} disabled={busy}>
+          {busy ? "Preparing PDF…" : "Download settlement statement"}
+        </button>
+        {error && <p className="form-error" role="alert">{error}</p>}
+      </section>
+    );
+  }
+
+  function BillingControls({ policy, onUpdated }) {
+    const [plan, setPlan] = useState(policy.billing?.plan ?? "");
+    const [installmentCount, setInstallmentCount] = useState(
+      String(policy.billing?.installmentCount || 2),
+    );
+    const [amount, setAmount] = useState("");
+    const [paymentReference, setPaymentReference] = useState("");
+    const [busy, setBusy] = useState(false);
+    const [billingError, setBillingError] = useState("");
+    const [latestInvoice, setLatestInvoice] = useState(null);
+    const billing = policy.billing;
+    if (!policy.applicationId || !billing) return null;
+
+    async function selectPlan(event) {
+      event.preventDefault();
+      setBillingError("");
+      setBusy(true);
+      try {
+        await apiRequest(
+          `box-office/applications/${encodeURIComponent(policy.applicationId)}/billing/plan`,
+          {
+            method: "POST",
+            body: JSON.stringify({
+              plan,
+              installmentCount: plan === "installments" ? Number(installmentCount) : undefined,
+            }),
+          },
+        );
+        await onUpdated();
+      } catch (requestError) {
+        setBillingError(requestError.message);
+      } finally {
+        setBusy(false);
+      }
+    }
+
+    async function makePayment(event) {
+      event.preventDefault();
+      setBillingError("");
+      setBusy(true);
+      try {
+        const result = await apiRequest(
+          `box-office/applications/${encodeURIComponent(policy.applicationId)}/billing/payments`,
+          {
+            method: "POST",
+            body: JSON.stringify({
+              amountRupees: Number(amount),
+              paymentReference,
+            }),
+          },
+        );
+        setLatestInvoice(result.invoice);
+        setAmount("");
+        setPaymentReference("");
+        await onUpdated();
+      } catch (requestError) {
+        setBillingError(requestError.message);
+      } finally {
+        setBusy(false);
+      }
+    }
+
+    async function downloadInvoice(invoice) {
+      setBillingError("");
+      try {
+        const response = await fetch(
+          `/api/box-office/applications/${encodeURIComponent(policy.applicationId)}/billing/invoices/${encodeURIComponent(invoice.id)}/pdf`,
+          { credentials: "same-origin" },
+        );
+        if (!response.ok) {
+          const result = await response.json().catch(() => ({}));
+          throw new Error(result.error ?? "Invoice PDF could not be downloaded.");
+        }
+        const blob = await response.blob();
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `${invoice.invoiceNumber}.pdf`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(url);
+      } catch (requestError) {
+        setBillingError(requestError.message);
+      }
+    }
+
+    async function generateInvoice(payment) {
+      setBillingError("");
+      setBusy(true);
+      try {
+        const result = await apiRequest(
+          `box-office/applications/${encodeURIComponent(policy.applicationId)}/billing/invoices/${encodeURIComponent(payment.id)}`,
+          {
+            method: "POST",
+            body: JSON.stringify({
+              paymentId: payment.id,
+              paymentReference: payment.paymentReference,
+            }),
+          },
+        );
+        setLatestInvoice(result.invoice);
+        await onUpdated();
+      } catch (requestError) {
+        setBillingError(requestError.message);
+      } finally {
+        setBusy(false);
+      }
+    }
+
+    return (
+      <div className="portal-billing-controls">
+        <p><strong>Billing</strong> · {typeof billing.status === "string" ? billing.status.replaceAll("_", " ") : "status unavailable"} · due {billing.dueDate || "Select a plan"}</p>
+        <p>Total premium: {money(billing.totalPremiumRupees)} · paid: {money(billing.paidAmountRupees)} · remaining: {money(billing.remainingBalanceRupees)}</p>
+        {!billing.plan && (
+          <form className="auth-form" onSubmit={selectPlan}>
+            <label>Payment option
+              <select required value={plan} onChange={(event) => setPlan(event.target.value)}>
+                <option value="">Select payment option</option>
+                <option value="full">Pay in full</option>
+                <option value="installments">Pay through installments</option>
+              </select>
+            </label>
+            {plan === "installments" && (
+              <label>Installment count
+                <input type="number" min="2" max="12" step="1" value={installmentCount} onChange={(event) => setInstallmentCount(event.target.value)} />
+              </label>
+            )}
+            <button className="outline-link" type="submit" disabled={busy || !plan}>{busy ? "Saving…" : "Choose payment plan"}</button>
+          </form>
+        )}
+        {billing.plan && billing.status !== "paid" && Number(billing.remainingBalanceRupees) > 0 && (
+          <form className="auth-form" onSubmit={makePayment}>
+            <label>Simulated payment amount (INR)
+              <input required type="number" min="1" max={billing.remainingBalanceRupees} step="1" value={amount} onChange={(event) => setAmount(event.target.value)} />
+            </label>
+            <label>Payment reference
+              <input required minLength="3" maxLength="120" value={paymentReference} onChange={(event) => setPaymentReference(event.target.value)} placeholder="e.g. TEST-PAY-001" />
+            </label>
+            <button className="detail-button" type="submit" disabled={busy}>{busy ? "Processing…" : "Process simulated payment"}</button>
+          </form>
+        )}
+        {Array.isArray(billing.payments) && billing.payments.length > 0 && (
+          <ul className="portal-activity-list">{billing.payments.map((payment) => {
+            const invoice = (Array.isArray(billing.invoices) ? billing.invoices : []).find(({ paymentId }) => paymentId === payment.id);
+            return <li key={payment.id}><span className="portal-activity-dot" aria-hidden="true" /><div><strong>{payment.paymentReference} · {money(payment.amountRupees)}</strong><span>{new Date(payment.paidAt).toLocaleString()}</span></div>{invoice ? <button className="outline-link" type="button" onClick={() => downloadInvoice(invoice)}>Download PDF invoice</button> : <button className="outline-link" type="button" disabled={busy} onClick={() => generateInvoice(payment)}>Generate invoice</button>}</li>;
+          })}</ul>
+        )}
+        {latestInvoice && <div className="invoice-success" role="status"><strong>Invoice {latestInvoice.invoiceNumber} is ready.</strong><button className="detail-button" type="button" onClick={() => downloadInvoice(latestInvoice)}>Download PDF invoice</button></div>}
+        {Array.isArray(billing.invoices) && billing.invoices.length > 0 && <section className="invoice-history" aria-labelledby={`invoice-history-${policy.policyNumber}`}><h3 id={`invoice-history-${policy.policyNumber}`}>Invoices</h3>{billing.invoices.map((invoice) => <div className="invoice-history-row" key={invoice.id}><div><strong>{invoice.invoiceNumber}</strong><span>{date(invoice.paymentDate)} · {invoice.paymentReference}</span></div><strong>{money(invoice.amountRupees)}</strong><button className="outline-link" type="button" onClick={() => downloadInvoice(invoice)}>Download PDF</button></div>)}</section>}
+        {billingError && <p className="form-error" role="alert">{billingError}</p>}
+      </div>
+    );
+  }
 
   async function loadDashboard() {
     setLoading(true);
     setError("");
     try {
-      setDashboard(await apiRequest("customer/dashboard"));
+      const result = await apiRequest("customer/dashboard");
+      setDashboard({
+        ...result,
+        applications: Array.isArray(result.applications) ? result.applications : [],
+        quotes: Array.isArray(result.quotes) ? result.quotes : [],
+        policies: Array.isArray(result.policies) ? result.policies : [],
+        claims: Array.isArray(result.claims) ? result.claims : [],
+        activity: Array.isArray(result.activity) ? result.activity : [],
+      });
     } catch (requestError) {
       setError(requestError.message);
     } finally {
@@ -3977,7 +4246,8 @@ function CustomerDashboardPage({ onNotice, onChooseProduct, menuOpen, setMenuOpe
 
   async function submitClaim(event) {
     event.preventDefault();
-    setError("");
+    setClaimError("");
+    setClaimConfirmation("");
     setSubmittingClaim(true);
     try {
       const evidenceReferences = claimEvidenceReferences
@@ -4000,12 +4270,41 @@ function CustomerDashboardPage({ onNotice, onChooseProduct, menuOpen, setMenuOpe
       setClaimDescription("");
       setClaimAmount("");
       setClaimEvidenceReferences("");
+      setClaimConfirmation(`Claim ${claim.id} was submitted for authorized human review.`);
       onNotice(`Claim ${claim.id} submitted for authorized human review.`);
       await loadDashboard();
     } catch (requestError) {
-      setError(requestError.message);
+      setClaimError(requestError.message);
     } finally {
       setSubmittingClaim(false);
+    }
+
+    async function submitClaimEvidence(claim, event) {
+      event.preventDefault();
+      setClaimError("");
+      const draft = claimEvidenceDrafts[claim.id] ?? {};
+      setSubmittingEvidence(claim.id);
+      try {
+        await apiRequest(
+          `box-office/applications/${encodeURIComponent(claim.applicationId)}/claims/${encodeURIComponent(claim.id)}/revenue-evidence`,
+          {
+            method: "POST",
+            body: JSON.stringify({
+              ...draft,
+              grossAmount: Number(draft.grossAmount),
+              producerShareAmount: Number(draft.producerShareAmount),
+              deductionsAmount: Number(draft.deductionsAmount || 0),
+            }),
+          },
+        );
+        setClaimEvidenceDrafts((current) => ({ ...current, [claim.id]: {} }));
+        onNotice("Revenue evidence was submitted and is awaiting reviewer verification.");
+        await loadDashboard();
+      } catch (requestError) {
+        setClaimError(requestError.message);
+      } finally {
+        setSubmittingEvidence("");
+      }
     }
   }
 
@@ -4169,14 +4468,15 @@ function CustomerDashboardPage({ onNotice, onChooseProduct, menuOpen, setMenuOpe
               const terms = policy.policyTerms ?? policy.snapshot?.policyTerms;
               const billingRules = policy.billingRules ?? policy.snapshot?.billingRules;
               const billing = policy.billing ?? policy.payment ?? null;
-              const acceptedStreams =
-                policy.acceptedRevenueStreams ??
-                policy.snapshot?.acceptedRevenueStreams ??
-                [];
-              return <article className="portal-record-card" key={`${policy.product}-${policy.policyNumber}`}>
+              const acceptedStreams = Array.isArray(policy.acceptedRevenueStreams)
+                ? policy.acceptedRevenueStreams
+                : Array.isArray(policy.snapshot?.acceptedRevenueStreams)
+                  ? policy.snapshot.acceptedRevenueStreams
+                  : [];
+              return <article className="portal-record-card policy-card" key={`${policy.product}-${policy.policyNumber}`}>
                 <div className="portal-record-top"><p className="section-eyebrow">{policy.product} · {policy.policyNumber}</p><span className="quote-status">{statusLabel(policy.status)}</span></div>
                 <h2>{policy.projectName}</h2>
-                <dl className="portal-details">
+                <dl className="portal-details policy-financial-summary">
                   <div><dt>Policy status</dt><dd>{statusLabel(policy.status)}</dd></div>
                   <div><dt>Approved production budget</dt><dd>{money(financial?.approvedProductionBudgetRupees ?? policy.approvedProductionBudgetRupees)}</dd></div>
                   <div><dt>Revenue threshold</dt><dd>{money(financial?.revenueThresholdRupees ?? policy.revenueThresholdRupees)}</dd></div>
@@ -4188,20 +4488,25 @@ function CustomerDashboardPage({ onNotice, onChooseProduct, menuOpen, setMenuOpe
                   <div><dt>Policy issued</dt><dd>{date(policy.issuedAt)}</dd></div>
                   <div><dt>Coverage summary</dt><dd>{policy.coverageSummary || "Not provided in the policy record."}</dd></div>
                 </dl>
-                <p>Accepted revenue streams: {acceptedStreams.length
-                  ? acceptedStreams.map((stream) => stream.category.replaceAll("_", " ")).join(", ")
-                  : "None recorded"}.</p>
-                {terms && <details>
-                  <summary>Policy terms and exclusions · {terms.version}</summary>
-                  {(terms.terms ?? []).map((term) => <p key={term.heading}><strong>{term.heading}:</strong> {term.text}</p>)}
-                  {(terms.exclusions ?? []).map((term) => <p key={term.heading}><strong>Exclusions — {term.heading}:</strong> {term.text}</p>)}
-                  <p>Other terms requiring final definition: {(terms.unresolvedTerms ?? []).map(({ term }) => term).join(", ") || "None recorded"}.</p>
-                </details>}
-                <p className="field-help">This prototype policy record is issued but not active and does not provide real insurance coverage.</p>
+                <details className="policy-details">
+                  <summary>View policy details</summary>
+                  <div className="policy-detail-content">
+                  <h3>Coverage summary</h3>
+                  <p>{policy.coverageSummary || "Coverage details not recorded."}</p>
+                  <h3>Accepted revenue streams</h3>
+                  <p>{acceptedStreams.length
+                    ? acceptedStreams.map((stream) => typeof stream?.category === "string" ? stream.category.replaceAll("_", " ") : "Unspecified").join(", ")
+                    : "None recorded"}.</p>
+                  {terms && <><h3>Policy terms and exclusions · {terms.version}</h3>
+                  {(Array.isArray(terms.terms) ? terms.terms : []).map((term, index) => <p key={term.heading ?? index}><strong>{term.heading ?? "Term"}:</strong> {term.text ?? "Not recorded"}</p>)}
+                  {(Array.isArray(terms.exclusions) ? terms.exclusions : []).map((term, index) => <p key={term.heading ?? index}><strong>Exclusions — {term.heading ?? "Not recorded"}:</strong> {term.text ?? "Not recorded"}</p>)}
+                  <p>Other terms requiring final definition: {(Array.isArray(terms.unresolvedTerms) ? terms.unresolvedTerms : []).map(({ term }) => term).filter(Boolean).join(", ") || "None recorded"}.</p></>}
+                  </div>
+                </details>
+                <p className="field-help">This prototype policy record is active in the academic workflow and does not provide real insurance coverage.</p>
                 {billingRules && <p>Payment status: {billing?.status ?? billingRules.status ?? "not configured"} · installments {billingRules.installments ?? "not configured"}{Number.isSafeInteger(billing?.remainingBalanceRupees) ? ` · remaining balance ${money(billing.remainingBalanceRupees)}` : ""}.</p>}
-                {policy.document?.fileName
-                  ? <p>Policy document available: {policy.document.fileName}. Secure download is not configured.</p>
-                  : <p className="field-help">No policy document is attached to this record.</p>}
+                <BillingControls policy={policy} onUpdated={loadDashboard} />
+                <PolicyDocumentDownload policy={policy} />
                 {policy.applicationId && <Link className="text-link" to={`/box-office/applications/${encodeURIComponent(policy.applicationId)}`}>View policy source record →</Link>}
               </article>;
             }) : <EmptyState title="No issued policies">Only policies explicitly recorded as issued appear here. Applications and quote requests do not create policies.</EmptyState>}
@@ -4210,6 +4515,8 @@ function CustomerDashboardPage({ onNotice, onChooseProduct, menuOpen, setMenuOpe
         {!loading && !error && dashboard && section === "claims" && (
           <section className="portal-record-list">
             <h2>Submit a claim</h2>
+            {claimConfirmation && <p className="invoice-success" role="status">{claimConfirmation}</p>}
+            {claimError && <p className="form-error" role="alert">{claimError}</p>}
             {dashboard.policies.filter((policy) => policy.applicationId).length ? (
               <form className="auth-form portal-claim-form" onSubmit={submitClaim}>
                 <p>Claims are submitted for authorized human review only. Evidence references are metadata; file upload and claim decisions are not available.</p>
@@ -4225,13 +4532,38 @@ function CustomerDashboardPage({ onNotice, onChooseProduct, menuOpen, setMenuOpe
                 <label>Evidence reference(s), one per line<textarea maxLength="2400" value={claimEvidenceReferences} onChange={(event) => setClaimEvidenceReferences(event.target.value)} /></label>
                 <button className="detail-button" type="submit" disabled={submittingClaim}>{submittingClaim ? "Submitting…" : "Submit claim for review"}</button>
               </form>
-            ) : <EmptyState title="No active policy">Only active policies can be used for future claim workflows. Prototype policy records issued for academic review remain inactive and do not provide coverage.</EmptyState>}
+            ) : <EmptyState title="No active policy">Only active policies can be used for future claim workflows. Prototype policy records issued for academic review do not provide real-world coverage.</EmptyState>}
             <h2>Claim status</h2>
             {dashboard.claims.length ? dashboard.claims.map((claim) => (
               <article className="portal-record-card" key={claim.id}>
                 <div className="portal-record-top"><p className="section-eyebrow">{claim.id} · {claim.policyNumber}</p><span className="quote-status">{statusLabel(claim.status)}</span></div>
                 <p>{claim.projectName} · submitted {date(claim.submittedAt)} · incident {date(claim.incidentDate)}</p>
                 <p>{claim.description}</p>
+                {claim.status === "paid" && <p className="invoice-success" role="status">Claim successful — simulated payout completed</p>}
+                <p><strong>Eligibility:</strong> {claim.eligibility?.eligibilityDate || "Unavailable"} · {claim.eligibility?.reason || "Not recorded"}</p>
+                {claim.calculation && <p><strong>Verified eligible revenue:</strong> {money(claim.calculation.verifiedEligibleRevenueRupees)} · threshold {money(claim.calculation.revenueThresholdRupees)} · insured limit {money(claim.calculation.insuredLimitRupees)} · payout {money(claim.calculation.payoutRupees)}</p>}
+                {claim.payout && <p><strong>Payout status:</strong> {claim.payout.status.replaceAll("_", " ")}{claim.payout.reference ? ` · ${claim.payout.reference}` : ""}</p>}
+                {claim.status === "paid" && <ClaimSettlementDownload claim={claim} />}
+                {claim.revenueEvidence?.map((evidence) => <p key={evidence.id}><strong>Revenue evidence {evidence.receiptId || evidence.documentId}:</strong> {evidence.reviewStatus} {evidence.reviewReason ? `· ${evidence.reviewReason}` : ""}</p>)}
+                {dashboard.policies.find((policy) => policy.applicationId === claim.applicationId)?.acceptedRevenueStreams?.length > 0 && !["paid", "rejected"].includes(claim.status) && (
+                  <form className="auth-form" onSubmit={(event) => submitClaimEvidence(claim, event)}>
+                    <h3>Submit revenue evidence</h3>
+                    <label>Accepted policy revenue stream
+                      <select required value={claimEvidenceDrafts[claim.id]?.policyRevenueStreamId ?? ""} onChange={(event) => setClaimEvidenceDrafts((current) => ({ ...current, [claim.id]: { ...current[claim.id], policyRevenueStreamId: event.target.value } }))}>
+                        <option value="">Select a stream</option>
+                        {dashboard.policies.find((policy) => policy.applicationId === claim.applicationId).acceptedRevenueStreams.map((stream) => <option key={stream.id} value={stream.id}>{stream.category.replaceAll("_", " ")}</option>)}
+                      </select>
+                    </label>
+                    {["receiptId", "documentId", "evidenceReference", "territory", "counterparty"].map((field) => <label key={field}>{field.replaceAll(/([A-Z])/g, " $1")}
+                      <input required={field !== "counterparty"} value={claimEvidenceDrafts[claim.id]?.[field] ?? ""} onChange={(event) => setClaimEvidenceDrafts((current) => ({ ...current, [claim.id]: { ...current[claim.id], [field]: event.target.value } }))} />
+                    </label>)}
+                    <label>Transaction date<input type="date" value={claimEvidenceDrafts[claim.id]?.transactionDate ?? ""} onChange={(event) => setClaimEvidenceDrafts((current) => ({ ...current, [claim.id]: { ...current[claim.id], transactionDate: event.target.value } }))} /></label>
+                    {["grossAmount", "producerShareAmount", "deductionsAmount"].map((field) => <label key={field}>{field.replaceAll(/([A-Z])/g, " $1")} (INR)
+                      <input required={field !== "deductionsAmount"} type="number" min="0" step="1" value={claimEvidenceDrafts[claim.id]?.[field] ?? ""} onChange={(event) => setClaimEvidenceDrafts((current) => ({ ...current, [claim.id]: { ...current[claim.id], [field]: event.target.value } }))} />
+                    </label>)}
+                    <button className="outline-link" type="submit" disabled={submittingEvidence === claim.id}>{submittingEvidence === claim.id ? "Submitting…" : "Submit revenue evidence"}</button>
+                  </form>
+                )}
                 {claim.additionalInformationRequest && <p className="portal-review-request">Reviewer request: {claim.additionalInformationRequest}</p>}
                 {claim.decision && <p>Decision: {statusLabel(claim.decision.status)} · {claim.decision.explanation || "No explanation recorded."}</p>}
                 <ul className="portal-activity-list">{(claim.statusHistory ?? []).map((entry, index) => <li key={`${entry.occurredAt}-${index}`}><span className="portal-activity-dot" aria-hidden="true" /><div><strong>{statusLabel(entry.status)}</strong><span>{entry.reason} · {date(entry.occurredAt)}</span></div></li>)}</ul>
@@ -4241,15 +4573,14 @@ function CustomerDashboardPage({ onNotice, onChooseProduct, menuOpen, setMenuOpe
         )}
         {!loading && !error && dashboard && section === "billing" && (
           <section className="portal-record-list">
-            <p className="portal-prototype-notice">Academic prototype: payment integration is not configured. This dashboard does not collect money or mark a payment as paid without a backend record.</p>
-            {dashboard.billing.length ? dashboard.billing.map((payment, index) => (
-              <article className="portal-record-card" key={payment.invoiceNumber ?? `${payment.applicationId ?? payment.quoteId}-${index}`}>
-                <div className="portal-record-top"><p className="section-eyebrow">{payment.invoiceNumber || "Invoice number not provided"} · {payment.projectName}</p><span className="quote-status">{statusLabel(payment.status)}</span></div>
-                <p>Premium: {money(payment.premiumAmountRupees ?? payment.amountRupees)} · due {date(payment.dueDate)}</p>
-                {(payment.history ?? []).map((entry, entryIndex) => <p key={`${entry.occurredAt}-${entryIndex}`}>{statusLabel(entry.status)} · {date(entry.occurredAt)}</p>)}
-                <p>Invoice or receipt file: {payment.document?.fileName || "Not available"}</p>
+            <p className="portal-prototype-notice">Simulated payments only. No real payment gateway or money movement is connected.</p>
+            {dashboard.policies.filter((policy) => policy.applicationId).map((policy) => (
+              <article className="portal-record-card" key={`billing-${policy.policyNumber}`}>
+                <div className="portal-record-top"><p className="section-eyebrow">{policy.policyNumber} · {policy.projectName}</p><span className="quote-status">{policy.billing?.status ?? "unpaid"}</span></div>
+                <BillingControls policy={policy} onUpdated={loadDashboard} />
               </article>
-            )) : <EmptyState title="No billing records">Billing records appear only when present in an issued-policy or payment record. No premium payment is configured for the current submissions.</EmptyState>}
+            ))}
+            {!dashboard.policies.some((policy) => policy.applicationId) && <EmptyState title="No billing records">Billing records appear only for issued Box Office policies.</EmptyState>}
           </section>
         )}
         {!loading && !error && dashboard && section === "documents" && (
@@ -4456,6 +4787,143 @@ function ReviewerRegisterPage({ onNotice, onChooseProduct, menuOpen, setMenuOpen
   );
 }
 
+function ReviewerClaimsPage({ onNotice, onChooseProduct, menuOpen, setMenuOpen }) {
+  const [claims, setClaims] = useState([]);
+  const [error, setError] = useState("");
+  const [reason, setReason] = useState("");
+  const [approvedPayoutAmounts, setApprovedPayoutAmounts] = useState({});
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState("");
+
+  async function loadClaims() {
+    setLoading(true);
+    setError("");
+    try {
+      const result = await apiRequest("reviewer/box-office/claims");
+      if (!Array.isArray(result.claims)) {
+        throw new Error("The server returned an invalid claims response.");
+      }
+      setClaims(result.claims);
+    } catch (requestError) {
+      setClaims([]);
+      setError(requestError.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => { loadClaims(); }, []);
+
+  const money = (amount, currency = "INR") =>
+    Number.isFinite(amount) && amount >= 0
+      ? `${amount.toLocaleString()} ${currency}`
+      : "Not provided";
+  const date = (value) =>
+    typeof value === "string" && !Number.isNaN(Date.parse(value))
+      ? new Date(value).toLocaleDateString()
+      : "Not provided";
+
+  async function review(claim, decision, evidenceId, reference, approvedPayoutAmountRupees) {
+    if (reason.trim().length < 5) {
+      setError("Provide a reviewer reason of at least 5 characters.");
+      return;
+    }
+    if (decision === "approved") {
+      const amount = Number(approvedPayoutAmountRupees);
+      if (
+        approvedPayoutAmountRupees === "" ||
+        approvedPayoutAmountRupees === undefined ||
+        !Number.isFinite(amount) ||
+        amount < 0
+      ) {
+        setError("Enter a finite, non-negative reviewer-approved simulated payout amount.");
+        return;
+      }
+    }
+    setSaving(`${claim.id}-${decision}`);
+    setError("");
+    try {
+      await apiRequest(`reviewer/box-office/applications/${encodeURIComponent(claim.applicationId)}/claims/${encodeURIComponent(claim.id)}`, {
+        method: "POST",
+        body: JSON.stringify({
+          decision,
+          reason,
+          evidenceId,
+          reference,
+          approvedPayoutAmountRupees:
+            decision === "approved" ? Number(approvedPayoutAmountRupees) : undefined,
+        }),
+      });
+      setReason("");
+      onNotice("Claim review action was persisted.");
+      await loadClaims();
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setSaving("");
+    }
+  }
+
+  return (
+    <PageFrame onNotice={onNotice} onChooseProduct={onChooseProduct} menuOpen={menuOpen} setMenuOpen={setMenuOpen}>
+      <main className="coverage-content customer-portal">
+        <header className="portal-heading reviewer-claims-heading"><p className="section-eyebrow">CLAIMS REVIEW</p><h1>Claims and simulated payouts</h1><p className="coverage-lead">Review customer-submitted claims, evidence references, and simulated payout decisions.</p></header>
+        {error && <p className="form-error" role="alert">{error}</p>}
+        {error && !loading && <button className="outline-link" type="button" onClick={loadClaims}>Retry</button>}
+        {loading ? <p className="loading-message" role="status">Loading claims…</p> : claims.length === 0 && !error ? (
+          <section className="portal-empty-state reviewer-claims-empty" aria-labelledby="claims-empty-title">
+            <div className="reviewer-claims-empty-icon" aria-hidden="true">✓</div>
+            <h2 id="claims-empty-title">No claims to review</h2>
+            <p>Customer-submitted claims will appear here once they are submitted.</p>
+            <Link className="outline-link" to="/reviewer/box-office">Back to reviewer queue</Link>
+          </section>
+        ) : claims.map((claim) => (
+          <article className="portal-record-card" key={claim.id}>
+            <div className="portal-record-top"><p className="section-eyebrow">{claim.id ?? "Claim"} · {claim.policyNumber ?? "Policy number not provided"}</p><span className="quote-status">{claim.status === "paid" ? "Paid — simulated payout completed" : typeof claim.status === "string" ? claim.status.replaceAll("_", " ") : "Status unavailable"}</span></div>
+            <p><strong>Production:</strong> {claim.projectName} · <strong>Claimant:</strong> {claim.claimant}</p>
+            <p><strong>Incident:</strong> {date(claim.incidentDate)} · <strong>Claimed amount:</strong> {claim.claimedAmountRupees === null ? "Not provided" : money(claim.claimedAmountRupees)} · <strong>Submitted:</strong> {date(claim.submittedAt)}</p>
+            <h2>{claim.description}</h2>
+            <p><strong>Evidence references:</strong> {claim.evidenceReferences?.length ? claim.evidenceReferences.join(", ") : "None provided"}</p>
+            <div className="reviewer-claim-summary">
+              <span>Eligibility<strong>{claim.eligibility?.eligibilityDate || "Unavailable"}</strong></span>
+              <span>Verified eligible revenue<strong>{claim.calculation?.verifiedEligibleRevenueRupees ?? "Not calculated"}</strong></span>
+              <span>{claim.status === "paid" ? "Final approved payout" : "Calculated payout"}<strong>{claim.payout?.amountRupees ?? "Not calculated"}</strong></span>
+            </div>
+            {claim.status === "paid" && <p><strong>Simulated payout reference:</strong> {claim.payout?.reference || "Not recorded"}{claim.settlementDocument?.documentReference ? ` · Settlement statement ${claim.settlementDocument.documentReference}` : ""}</p>}
+            {(claim.revenueEvidence ?? []).map((evidence) => <div className="reviewer-action-row" key={evidence.id}><span>{evidence.receiptId || evidence.documentId} · {evidence.reviewStatus}</span><button className="outline-link" type="button" disabled={Boolean(saving)} onClick={() => review(claim, "accepted", evidence.id)}>Accept evidence</button><button className="outline-link" type="button" disabled={Boolean(saving)} onClick={() => review(claim, "rejected", evidence.id)}>Reject evidence</button></div>)}
+            {claim.status === "paid" ? (
+              <p className="invoice-success" role="status">Paid — simulated payout completed · final amount {money(claim.payout?.amountRupees)} · reference {claim.payout?.reference || "Not recorded"}</p>
+            ) : (
+              <>
+                <label className="reviewer-claim-reason">Reviewer-approved simulated payout (INR)
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={approvedPayoutAmounts[claim.id] ?? String(claim.payout?.amountRupees ?? claim.calculation?.payoutRupees ?? "")}
+                    onChange={(event) => setApprovedPayoutAmounts((current) => ({ ...current, [claim.id]: event.target.value }))}
+                  />
+                  <span className="field-help">Academic simulation only; this amount is not a real insurance payment and is not limited by the customer&apos;s claimed amount or policy insured limit.</span>
+                </label>
+                <label className="reviewer-claim-reason">Reviewer rationale for the next action
+                  <textarea required minLength="5" maxLength="1000" value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Explain the evidence or claim decision." />
+                  {reason.length > 0 && reason.trim().length < 5 && <span className="form-error">Use at least 5 characters.</span>}
+                </label>
+                <div className="reviewer-action-row">
+                  <button className="outline-link" type="button" disabled={Boolean(saving)} onClick={() => review(claim, "evidence_required")}>Request evidence</button>
+                  <button className="outline-link" type="button" disabled={Boolean(saving)} onClick={() => review(claim, "approved", undefined, undefined, approvedPayoutAmounts[claim.id] ?? claim.payout?.amountRupees ?? claim.calculation?.payoutRupees)}>Approve and set simulated payout</button>
+                  <button className="outline-link" type="button" disabled={Boolean(saving)} onClick={() => review(claim, "rejected")}>Reject claim</button>
+                  {claim.payout?.status === "pending" && <button className="detail-button" type="button" disabled={Boolean(saving)} onClick={() => review(claim, "paid", undefined, `SIM-PAYOUT-${claim.id}`)}>Mark simulated payout paid</button>}
+                </div>
+              </>
+            )}
+          </article>
+        ))}
+      </main>
+    </PageFrame>
+  );
+}
+
 function ReviewerPortalPage({ onNotice, onChooseProduct, menuOpen, setMenuOpen }) {
   const { applicationId } = useParams();
   const automaticRiskAssessmentSignature = useRef("");
@@ -4483,6 +4951,7 @@ function ReviewerPortalPage({ onNotice, onChooseProduct, menuOpen, setMenuOpen }
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [policyAlreadyIssued, setPolicyAlreadyIssued] = useState(false);
 
   async function load() {
     setLoading(true);
@@ -4490,6 +4959,7 @@ function ReviewerPortalPage({ onNotice, onChooseProduct, menuOpen, setMenuOpen }
     try {
       if (applicationId) {
         setApplication(null);
+        setPolicyAlreadyIssued(false);
         setRiskAnalysis(null);
         setRiskAnalysisError("");
         setRiskPremiumCalculation(null);
@@ -4504,11 +4974,13 @@ function ReviewerPortalPage({ onNotice, onChooseProduct, menuOpen, setMenuOpen }
           `reviewer/box-office/applications/${encodeURIComponent(applicationId)}`,
         );
         setApplication(result.application);
+        setPolicyAlreadyIssued(Boolean(result.application.policy));
       } else {
         setApplication(null);
         const result = await apiRequest("underwriting/box-office/applications");
         setApplications(result.applications);
       }
+
     } catch (requestError) {
       setError(requestError);
     } finally {
@@ -4548,6 +5020,7 @@ function ReviewerPortalPage({ onNotice, onChooseProduct, menuOpen, setMenuOpen }
         { method: "PATCH", body: JSON.stringify(body) },
       );
       setApplication(result.application);
+      setPolicyAlreadyIssued(Boolean(result.alreadyIssued));
       setRiskAnalysis(null);
       setRiskAnalysisError("");
       setRiskPremiumCalculation(null);
@@ -4574,7 +5047,9 @@ function ReviewerPortalPage({ onNotice, onChooseProduct, menuOpen, setMenuOpen }
       setApplication(result.application);
       setReason("");
       await onNotice(result.policyIssued
-        ? "Approval recorded and inactive prototype policy record issued. No coverage was activated or payment processed."
+        ? result.alreadyIssued
+          ? "This prototype policy was already issued and is active in the academic workflow."
+          : "Approval recorded and active prototype policy issued. No real-world coverage was activated or payment processed."
         : "Reviewer action recorded. No policy or payment was created.");
     } catch (requestError) {
       setError(requestError);
@@ -4856,15 +5331,6 @@ function ReviewerPortalPage({ onNotice, onChooseProduct, menuOpen, setMenuOpen }
     (latestSavedPremium?.riskAssessment?.id === savedRiskAssessment?.id
       ? latestSavedPremium
       : null);
-  const canApproveApplication = Boolean(
-    riskAssessed &&
-    hasPremiumBreakdown(latestSavedPremium) &&
-    latestSavedPremium.riskAssessment.id === savedRiskAssessment.id &&
-    latestSavedPremium.approvedProductionBudgetRupees ===
-      application?.film?.productionBudgetRupees &&
-    latestSavedPremium.configurationVersion ===
-      boxOfficeConfig.riskBasedPremium.version,
-  );
   const riskConclusion = riskAnalysis
     ? getRiskConclusionAndReviewerGuidance(riskAnalysis, application)
     : null;
@@ -4985,7 +5451,7 @@ function ReviewerPortalPage({ onNotice, onChooseProduct, menuOpen, setMenuOpen }
           <div>
             <p className="section-eyebrow">RESTRICTED REVIEWER AREA</p>
             <h1>{application ? `Review ${application.id}` : "Box Office reviewer portal"}</h1>
-            <p className="coverage-lead">Authorized reviewers assess each submission and record a reasoned decision. Approval creates an issued prototype policy record, but does not activate cover or authorize payment.</p>
+            <p className="coverage-lead">Authorized reviewers assess each submission and record a reasoned decision. Approval creates an active prototype policy record, but does not create real-world insurance coverage or authorize payment.</p>
           </div>
           <span className="reviewer-portal-badge">REVIEWER WORKSPACE</span>
         </header>
@@ -5002,6 +5468,30 @@ function ReviewerPortalPage({ onNotice, onChooseProduct, menuOpen, setMenuOpen }
           </div>
         )}
         {loading && <p className="loading-message" role="status">Loading reviewer records…</p>}
+        {!loading && !error && application?.policy && (
+          <section className="portal-record-card policy-issued-success" aria-labelledby="policy-issued-heading" id="issued-policy-details">
+            <p className="section-eyebrow">PROTOTYPE POLICY RECORD</p>
+            <div className="policy-issued-success-icon" aria-hidden="true">✓</div>
+            <h2 id="policy-issued-heading">Policy successfully issued</h2>
+            <p className="coverage-lead">The application has been approved and the prototype policy is now active.</p>
+            <p className="field-help">{policyAlreadyIssued ? "This policy has already been issued." : "The policy was issued just now."} It is active in the academic workflow, but does not represent a real insurance contract, real-world coverage, or processed payment.</p>
+            <dl className="portal-details">
+              <div><dt>Policy number</dt><dd>{application.policy.policyNumber ?? application.policy.id}</dd></div>
+              <div><dt>Film title</dt><dd>{application.film.title}</dd></div>
+              <div><dt>Policy status</dt><dd>{application.policy.status === "active" ? "Active" : application.policy.status}</dd></div>
+              <div><dt>Approved production budget</dt><dd>{money(application.policy.financialSnapshot?.approvedProductionBudgetRupees)}</dd></div>
+              <div><dt>Revenue threshold</dt><dd>{money(application.policy.financialSnapshot?.revenueThresholdRupees)}</dd></div>
+              <div><dt>Insured limit</dt><dd>{money(application.policy.financialSnapshot?.insuredLimitRupees)}</dd></div>
+              <div><dt>Total premium</dt><dd>{money(application.policy.financialSnapshot?.totalPremiumRupees)}</dd></div>
+              <div><dt>Issuance date</dt><dd>{date(application.policy.issuedAt)}</dd></div>
+              <div><dt>Reviewer decision</dt><dd>{application.reviewOutcome?.decision ?? "approved"}{application.reviewOutcome?.reviewerId ? ` by ${application.reviewOutcome.reviewerId}` : ""}</dd></div>
+            </dl>
+            <div className="reviewer-action-row">
+              <a className="outline-link" href="#issued-policy-details">View policy details</a>
+              <Link className="outline-link" to="/reviewer/box-office">Back to reviewer queue</Link>
+            </div>
+          </section>
+        )}
         {!loading && !error && !applicationId && (
           <div className="reviewer-workbench">
             <section className="reviewer-workload" aria-label="Reviewer workload summary">
@@ -5322,7 +5812,7 @@ function ReviewerPortalPage({ onNotice, onChooseProduct, menuOpen, setMenuOpen }
                         ? activeRiskPremiumCalculation.assumptions
                         : []).map((assumption) => <li key={assumption}>{assumption}</li>)}
                     </ul>
-                    <p className="portal-prototype-notice">This saved calculation is illustrative only and is not actuarially validated. Approval records these values in an issued but inactive prototype policy.</p>
+                    <p className="portal-prototype-notice">This saved calculation is illustrative only and is not actuarially validated. Approval records these values in an active prototype policy workflow; it does not create real-world insurance coverage.</p>
                   </>
                 )}
                 {(application.riskBasedPremiumCalculations ?? []).some(hasPremiumBreakdown) && (
@@ -5918,10 +6408,10 @@ function ReviewerPortalPage({ onNotice, onChooseProduct, menuOpen, setMenuOpen }
                       <input type="number" min="0" max={stream.declaredNetProducerRevenue} step="1" value={acceptedAmounts[stream.id] ?? stream.declaredNetProducerRevenue} onChange={(event) => setAcceptedAmounts((current) => ({ ...current, [stream.id]: event.target.value }))} />
                     </label>
                     <div className="reviewer-action-row">
-                      <button className="outline-link" type="button" disabled={saving || reason.trim().length < 5} onClick={() => recordRevenueDecision(stream, "accepted")}>Accept declared revenue</button>
-                      <button className="outline-link" type="button" disabled={saving || reason.trim().length < 5 || stream.acceptanceStatus !== "accepted"} onClick={() => recordRevenueDecision(stream, "verified")}>Mark revenue verified</button>
-                      <button className="outline-link" type="button" disabled={saving || reason.trim().length < 5} onClick={() => recordRevenueDecision(stream, "needs_clarification")}>Needs clarification</button>
-                      <button className="outline-link" type="button" disabled={saving || reason.trim().length < 5} onClick={() => recordRevenueDecision(stream, "rejected")}>Reject revenue</button>
+                      <button className="outline-link" type="button" disabled={saving} onClick={() => recordRevenueDecision(stream, "accepted")}>Accept declared revenue</button>
+                      <button className="outline-link" type="button" disabled={saving} onClick={() => recordRevenueDecision(stream, "verified")}>Mark revenue verified</button>
+                      <button className="outline-link" type="button" disabled={saving} onClick={() => recordRevenueDecision(stream, "needs_clarification")}>Needs clarification</button>
+                      <button className="outline-link" type="button" disabled={saving} onClick={() => recordRevenueDecision(stream, "rejected")}>Reject revenue</button>
                     </div>
                   </div>
                 </div>
@@ -5940,9 +6430,9 @@ function ReviewerPortalPage({ onNotice, onChooseProduct, menuOpen, setMenuOpen }
                 <textarea required minLength="5" maxLength="1000" value={reason} onChange={(event) => setReason(event.target.value)} />
               </label>
               <div className="reviewer-action-row">
-                <button className="outline-link" type="button" disabled={saving || reason.trim().length < 5 || !canApproveApplication} onClick={() => recordApplicationDecision("approved")}>Approve and issue inactive policy record</button>
-                <button className="outline-link" type="button" disabled={saving || reason.trim().length < 5} onClick={() => recordApplicationDecision("needs_clarification")}>Request clarification</button>
-                <button className="outline-link" type="button" disabled={saving || reason.trim().length < 5} onClick={() => recordApplicationDecision("rejected")}>Reject application</button>
+                <button className="outline-link" type="button" disabled={saving} onClick={() => recordApplicationDecision("approved")}>Approve and issue active policy</button>
+                <button className="outline-link" type="button" disabled={saving} onClick={() => recordApplicationDecision("needs_clarification")}>Request clarification</button>
+                <button className="outline-link" type="button" disabled={saving} onClick={() => recordApplicationDecision("rejected")}>Reject application</button>
               </div>
               <p className="portal-prototype-notice">Approval requires the current saved risk assessment and premium breakdown. It issues a prototype policy record with the displayed financial snapshot; it does not activate insurance cover or process payment.</p>
               {application.reviewOutcome && <p>Latest decision: <strong>{application.reviewOutcome.decision.replaceAll("_", " ")}</strong> · {application.reviewOutcome.reason} · reviewer {application.reviewOutcome.reviewerId} · {date(application.reviewOutcome.occurredAt)}</p>}
@@ -6137,10 +6627,11 @@ function BoxOfficeUnderwritingPage({ onNotice, onChooseProduct, menuOpen, setMen
                   <p>Declared net {formatOptionalMoney(stream.declaredNetProducerRevenue, stream.currency)}; accepted {formatOptionalMoney(stream.reviewerAcceptedNetRevenueRupees, stream.currency, "not accepted")}; verified {formatOptionalMoney(stream.verifiedNetProducerRevenueRupees, stream.currency, "not verified")}</p>
                   <p>Status: {stream.acceptanceStatus.replaceAll("_", " ")} / {stream.verificationStatus.replaceAll("_", " ")}</p>
                   <label>Accepted net (max {stream.declaredNetProducerRevenue} {stream.currency})<input type="number" min="0" max={stream.declaredNetProducerRevenue} step="1" value={acceptedRevenueInputs[stream.id] ?? stream.declaredNetProducerRevenue} onChange={(event) => setAcceptedRevenueInputs((current) => ({ ...current, [stream.id]: event.target.value }))} /></label>
-                  <button className="outline-link" type="button" onClick={() => reviewRevenue(application.id, stream, "accepted")}>Accept revenue</button>
-                  <button className="outline-link" type="button" onClick={() => reviewRevenue(application.id, stream, "rejected")}>Reject revenue</button>
-                  <button className="outline-link" type="button" disabled={stream.acceptanceStatus !== "accepted"} onClick={() => reviewRevenue(application.id, stream, "verified")}>Verify evidence and revenue</button>
-                  <button className="outline-link" type="button" disabled={stream.verificationStatus !== "verified"} onClick={() => reviewRevenue(application.id, stream, "unverified")}>Revoke verification</button>
+                  <button className="outline-link" type="button" onClick={() => reviewRevenue(application.id, stream, "accepted")}>Accept</button>
+                  <button className="outline-link" type="button" onClick={() => reviewRevenue(application.id, stream, "rejected")}>Exclude</button>
+                  <button className="outline-link" type="button" onClick={() => reviewRevenue(application.id, stream, "needs_clarification")}>Request clarification</button>
+                  <button className="outline-link" type="button" onClick={() => reviewRevenue(application.id, stream, "verified")}>Verify evidence and revenue</button>
+                  <button className="outline-link" type="button" onClick={() => reviewRevenue(application.id, stream, "unverified")}>Revoke verification</button>
                   {(stream.reviewHistory ?? []).map((decision, index) => <p key={`${decision.occurredAt}-${index}`}>{decision.decision} by {decision.reviewerId} · {decision.reason} · {new Date(decision.occurredAt).toLocaleString()}</p>)}
                 </div>
               </div>
@@ -6322,6 +6813,10 @@ function AppRoutes({ onNotice, onChooseProduct, menuOpen, setMenuOpen }) {
         <Route
           path="/reviewer/box-office"
           element={<ReviewerPortalPage {...pageProps} />}
+        />
+        <Route
+          path="/reviewer/box-office/claims"
+          element={<ReviewerClaimsPage {...pageProps} />}
         />
         <Route
           path="/reviewer/box-office/:applicationId"

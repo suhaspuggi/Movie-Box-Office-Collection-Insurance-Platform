@@ -20,12 +20,28 @@ npm run dev
 
 The Vite development server proxies `/api` requests to `http://127.0.0.1:4174`.
 Set `PORT`, `HOST`, or `CINESHIELD_DATA_FILE` to change the API listener or the
-local JSON record file. The default record store is created at
-`backend/data/records.json` when the first account or quote is saved. Keep this
-file private and do not commit real customer information. The API connects to
-MongoDB before listening; configure `MONGODB_URI` in `backend/.env`, for example
-`mongodb://127.0.0.1:27017/cineshield`. JSON records remain in
-`backend/data/records.json`.
+JSON source file. JSON storage is the default for backwards-compatible local
+development. To use MongoDB, set `CINESHIELD_STORAGE_MODE=mongodb` and
+`MONGODB_URI` in `backend/.env`, for example
+`mongodb://127.0.0.1:27017/cineshield`. The API connects before listening.
+
+### Migrating JSON records
+
+The migration is idempotent and never modifies `backend/data/records.json`.
+Run it with the MongoDB URI configured:
+
+```powershell
+Set-Location backend
+npm run migrate:json
+npm run validate:migration
+```
+
+The source is mapped into `users`, `applications`, `quotes`,
+`calculationConfigurations`, `policies`, `payments`, `invoices`,
+`riskassessments`, `reviewerdecisions`, `auditevents`, `claims`, and
+`evidences`. Each migrated document retains its source identifier in
+`legacyId`; application payloads retain unknown fields and nested history.
+Use `CINESHIELD_STORAGE_MODE=mongodb npm start` after validation.
 
 ## Historical film records
 

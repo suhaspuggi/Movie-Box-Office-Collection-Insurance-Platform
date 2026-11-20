@@ -55,7 +55,7 @@ export const boxOfficeConfig = {
   tagline: "Total Film Revenue Protection",
   version: "box-office-academic-v1",
   calculation: {
-    version: "box-office-calculation-academic-v1",
+    version: "box-office-calculation-academic-v2",
     status: "illustrative_only",
     currency: "INR",
     premium: {
@@ -70,6 +70,9 @@ export const boxOfficeConfig = {
       "ott_streaming",
       "satellite_television",
       "music_audio",
+      "overseas_distribution",
+      "regional_dubbing_remake",
+      "other_rights",
     ],
     approvals: {
       premiumMethodology: false,
@@ -127,7 +130,6 @@ export const boxOfficeConfig = {
   },
   deadlineRules: {
     documentDaysBeforeRelease: 30,
-    premiumDaysBeforeRelease: 30,
   },
   releaseConflictWindowDays: 14,
   materialBudgetChangePercentage: 10,
@@ -184,7 +186,11 @@ export const boxOfficeConfig = {
   ],
   claimStatuses: [
     "draft",
+    "not_eligible",
+    "eligible",
     "submitted",
+    "under_review",
+    "evidence_required",
     "policy_validation",
     "document_verification",
     "revenue_reconciliation",
@@ -192,11 +198,17 @@ export const boxOfficeConfig = {
     "additional_information_required",
     "human_decision_pending",
     "approved",
+    "payout_pending",
     "partially_approved",
     "declined",
     "paid",
   ],
   paymentProviderConfigured: false,
+  billing: {
+    premiumDueDaysAfterRelease: 14,
+    defaultInstallmentCount: 2,
+    maximumInstallmentCount: 12,
+  },
   eligibilitySummary: [
     "Intended for a film producer, production company or rights-holder with a documented legal or financial interest in the film and its revenue rights.",
     "A future insurer would need to define eligible production stages, release territories, release formats, applicant authority and minimum evidence before accepting risk.",
@@ -251,7 +263,7 @@ export const boxOfficeConfig = {
     "Collect signed theatrical distribution and other relevant revenue agreements; separate contracted, conditional and forecast income.",
     "Prepare a release plan by market, date, format and distributor; identify tentative dates clearly.",
     "Gather the documents in the application checklist and confirm that each reference points to evidence you can provide securely when requested.",
-    "Understand that this prototype may create an inactive academic policy record after approval, but cannot quote, bind or issue insurance, accept payment or decide a claim.",
+    "Understand that this prototype may create an active academic policy record after approval, but cannot quote, bind or issue real-world insurance, accept payment or decide a claim.",
   ],
   unresolvedTerms: [
     {
@@ -439,7 +451,7 @@ export const boxOfficeConfig = {
     },
     {
       heading: "Payment and policy status",
-      text: "No payment provider is connected. Reviewer approval may create an issued academic policy record with a frozen calculation snapshot, but it remains inactive and is not insurance coverage. No application status represents an active policy.",
+      text: "No payment provider is connected. Reviewer approval may create an active academic policy record with a frozen calculation snapshot, but it is not real-world insurance coverage. No payment is processed and claims remain subject to human review.",
     },
   ],
 };

@@ -3,8 +3,8 @@ const statusLabels = {
   approved_for_issuance: "Approved for issuance",
   additional_information_required: "Additional information required",
   customer_response_received: "Response submitted — awaiting reviewer",
-  issued: "Issued — not active",
-  policy_issued: "Policy issued — not active",
+  issued: "Issued",
+  policy_issued: "Policy issued",
   approved_for_academic_review: "Approved for academic review only",
   rejected_for_academic_review: "Rejected for academic review",
 };

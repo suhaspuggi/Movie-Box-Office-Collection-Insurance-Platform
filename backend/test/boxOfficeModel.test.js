@@ -10,10 +10,15 @@ import {
   calculateVerifiedEligibleRevenue,
   calculateRevenueShortfall,
   calculateIllustrativePayout,
+  calculateClaimPayout,
   canIssuePolicy,
   classifyReleaseDateChange,
+  createBillingSchedule,
   findReleaseConflicts,
   getApplicationDeadlines,
+  getClaimEligibility,
+  getClaimEligibilityDate,
+  findDuplicateRevenueEvidence,
   isUnderwriter,
   reviewBoxOfficeRevenueEntry,
   validateBoxOfficeApplication,
@@ -138,6 +143,32 @@ test("Box Office accepts zero gross and producer share only for forecast revenue
   assert.ok(contracted.errors.some((message) => message.includes("producer share must be a positive whole number")));
 });
 
+test("accepts all seven declared revenue categories and rejects duplicate stream fingerprints", () => {
+  const categories = boxOfficeConfig.revenueCategories;
+  const result = validateBoxOfficeApplication(applicationInput({
+    revenueStreams: categories.map((category, index) => ({
+      ...applicationInput().revenueStreams[0],
+      category,
+      agreementReference: `AGREEMENT-${index + 1}`,
+      evidenceReference: `EVIDENCE-${index + 1}`,
+      grossAmount: 1000 + index,
+      producerShareAmount: 800 + index,
+      deductionsAmount: 100,
+      territory: index === 0 ? "India" : "Global",
+    })),
+  }));
+  assert.equal(result.errors.length, 0);
+  assert.deepEqual(result.value.revenueStreams.map(({ category }) => category), categories);
+
+  const duplicate = validateBoxOfficeApplication(applicationInput({
+    revenueStreams: [
+      applicationInput().revenueStreams[0],
+      { ...applicationInput().revenueStreams[0] },
+    ],
+  }));
+  assert.ok(duplicate.errors.some((message) => message.includes("duplicates another revenue stream")));
+});
+
 test("reviewers can request revenue clarification without treating it as accepted or verified", () => {
   const application = {
     revenueStreams: [{
@@ -167,6 +198,36 @@ test("reviewers can request revenue clarification without treating it as accepte
   assert.equal(application.revenueStreams[0].verifiedNetProducerRevenueRupees, null);
   assert.equal(application.revenueStreams[0].reviewHistory[0].reviewerId, "reviewer-1");
   assert.equal(application.reviewDecisions[0].reason, "Please provide a clearer settlement statement.");
+});
+
+test("reviewers can mark revenue verified without changing supporting evidence", () => {
+  const application = {
+    revenueStreams: [{
+      id: "revenue-1",
+      declaredNetProducerRevenue: 0,
+      reviewerAcceptedNetRevenueRupees: null,
+      acceptanceStatus: "pending_human_review",
+      verificationStatus: "not_verified",
+      verifiedNetProducerRevenueRupees: null,
+      evidenceReference: "",
+      reviewHistory: [],
+    }],
+    reviewDecisions: [],
+  };
+  reviewBoxOfficeRevenueEntry(
+    application,
+    "revenue-1",
+    "verified",
+    {
+      note: "Reviewer confirms the declared revenue decision.",
+      reviewerId: "reviewer-1",
+    },
+    new Date("2026-10-31T12:00:00.000Z"),
+  );
+  assert.equal(application.revenueStreams[0].verificationStatus, "verified");
+  assert.equal(application.revenueStreams[0].verifiedNetProducerRevenueRupees, null);
+  assert.equal(application.revenueStreams[0].evidenceReference, "");
+  assert.equal(application.reviewDecisions[0].decision, "verified");
 });
 
 test("reviewer authorization preserves provisioned legacy roles", () => {
@@ -458,14 +519,35 @@ test("payout arithmetic requires explicit approval and keeps claim, eligible los
 test("Box Office deadlines and release date changes remain review-only", () => {
   assert.deepEqual(getApplicationDeadlines("2099-06-15"), {
     documentDueDate: "2099-05-16",
-    premiumDueDate: "2099-05-16",
+    premiumDueDate: "2099-06-29",
     documentDaysBeforeRelease: 30,
-    premiumDaysBeforeRelease: 30,
-    source: "academic planning rule only; not an insurance condition",
+    premiumDaysAfterRelease: 14,
+    source: "configured simulated billing rule",
   });
   assert.equal(classifyReleaseDateChange("2099-06-15", "2099-06-10").type, "advance");
   assert.equal(classifyReleaseDateChange("2099-06-15", "2099-07-01").type, "postponement");
   assert.equal(classifyReleaseDateChange("2099-06-15", "2099-06-15"), null);
+});
+
+test("billing schedules use the release date plus fourteen calendar days", () => {
+  const fullSchedule = createBillingSchedule(1000, "2099-06-15", { plan: "full" });
+  assert.equal(fullSchedule.installmentCount, 1);
+  assert.equal(fullSchedule.installments[0].amountRupees, 1000);
+  const schedule = createBillingSchedule(1001, "2099-06-15", {
+    plan: "installments",
+    installmentCount: 2,
+  });
+  assert.equal(schedule.dueDate, "2099-06-29");
+  assert.deepEqual(
+    schedule.installments.map(({ amountRupees }) => amountRupees),
+    [500, 501],
+  );
+  assert.throws(() =>
+    createBillingSchedule(1000, "2099-06-15", {
+      plan: "installments",
+      installmentCount: 13,
+    }),
+  );
 });
 
 test("Box Office release conflicts and review flags are non-decision screening", () => {
@@ -493,4 +575,47 @@ test("Box Office audit history chains reviewer/customer events", () => {
   assert.equal(second.length, 2);
   assert.equal(second[1].previousHash, first[0].hash);
   assert.match(second[0].hash, /^[a-f0-9]{64}$/);
+});
+
+test("claim eligibility uses the entered incident date after release plus 100 days", () => {
+  assert.equal(getClaimEligibilityDate("2026-01-01"), "2026-04-11");
+  assert.equal(getClaimEligibility({ movieReleaseDate: "2026-01-01" }, "2026-04-10").eligible, false);
+  assert.equal(getClaimEligibility({ movieReleaseDate: "2026-01-01" }, "2026-04-11").eligible, true);
+  assert.equal(getClaimEligibility({ movieReleaseDate: "2026-01-01" }, "2026-10-30").eligible, true);
+  assert.equal(getClaimEligibility({}, "2026-10-30").status, "not_eligible");
+});
+
+test("payout calculation applies the threshold floor and insured-limit cap", () => {
+  assert.equal(calculateClaimPayout({
+    revenueThresholdRupees: 1000,
+    insuredLimitRupees: 500,
+    verifiedEligibleRevenueRupees: 200,
+  }).payoutRupees, 500);
+  assert.equal(calculateClaimPayout({
+    revenueThresholdRupees: 1000,
+    insuredLimitRupees: 500,
+    verifiedEligibleRevenueRupees: 1000,
+  }).payoutRupees, 0);
+  assert.equal(calculateClaimPayout({
+    revenueThresholdRupees: 1000,
+    insuredLimitRupees: 500,
+    verifiedEligibleRevenueRupees: 1200,
+  }).payoutRupees, 0);
+});
+
+test("revenue duplicate detection distinguishes economic duplicates from legitimate same-amount entries", () => {
+  const existing = [{
+    id: "one",
+    receiptId: "RECEIPT-1",
+    category: "theatrical_distribution",
+    currency: "INR",
+    territory: "India",
+    transactionDate: "2026-05-01",
+    counterparty: "Distributor A",
+    grossAmount: 1000,
+    producerShareAmount: 600,
+    deductionsAmount: 0,
+  }];
+  assert.equal(findDuplicateRevenueEvidence(existing, { ...existing[0], receiptId: "RECEIPT-2" }).id, "one");
+  assert.equal(findDuplicateRevenueEvidence(existing, { ...existing[0], receiptId: "RECEIPT-2", counterparty: "Distributor B" }), null);
 });
